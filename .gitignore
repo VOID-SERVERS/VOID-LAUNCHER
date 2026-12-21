@@ -3,3 +3,4 @@ target/
 .DS_Store
 Thumbs.db
 docs/mockups/launcher.html
+*.qmlls.ini
