@@ -208,7 +208,8 @@ fn run_play(qt: &Qt, b: &Build, stop: &AtomicBool) -> anyhow::Result<()> {
     let runtimes = Config::dir()?.join("runtimes");
     let java = vrpg_core::java::ensure_java(b.java_major, &runtimes, &mut |d, t| set_phase(qt, "java", frac(d, t), String::new()))
         .map_err(|e| anyhow::anyhow!("Не удалось подготовить Java {}: {e:#}", b.java_major))?;
-    set_phase(qt, "launching", -1.0, String::new());    let mut child = game::start(&root, &java, &settings, &prepared)?;
+    set_phase(qt, "launching", -1.0, String::new());
+    let mut child = game::start(&root, &java, &settings, &prepared)?;
     let mut pumps = Vec::new();
     if let Some(o) = child.stdout.take() {
         pumps.push(pump(qt.clone(), o, ""));
@@ -217,6 +218,7 @@ fn run_play(qt: &Qt, b: &Build, stop: &AtomicBool) -> anyhow::Result<()> {
         pumps.push(pump(qt.clone(), e, ""));
     }
     set_phase(qt, "running", -1.0, String::new());
+    let _ = client.event(&token, "launch", &b.slug);
 
     let outcome = game::guard(&root, &manifest, &rules, &mut child, Duration::from_secs(20), stop)?;
     for p in pumps {
@@ -225,6 +227,8 @@ fn run_play(qt: &Qt, b: &Build, stop: &AtomicBool) -> anyhow::Result<()> {
     match outcome {
         GuardOutcome::Tampered(files) => {
             append_log(qt, vec![format!("[лаунчер] изменены файлы: {}", files.join(", "))]);
+            let shown: Vec<&str> = files.iter().take(5).map(String::as_str).collect();
+            let _ = client.event(&token, "guard_stop", &format!("{}: {} файл(ов): {}", b.slug, files.len(), shown.join(", ")));
             anyhow::bail!("Файлы игры были изменены. Игра остановлена")
         }
         GuardOutcome::Exited(code) => {

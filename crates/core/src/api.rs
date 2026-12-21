@@ -184,6 +184,19 @@ impl PanelClient {
         Ok(parse::<NewsList>(r)?.news)
     }
 
+    /// Записывает событие лаунчера в журнал панели (запуск, остановка защитой). Ошибки не критичны: вызывающий их игнорирует.
+    pub fn event(&self, token: &str, kind: &str, detail: &str) -> Result<()> {
+        let r = self
+            .http
+            .post(format!("{}/api/launcher/events", self.base))
+            .bearer_auth(token)
+            .json(&serde_json::json!({ "kind": kind, "detail": detail }))
+            .send()
+            .context("панель недоступна")?;
+        let _: serde_json::Value = parse(r)?;
+        Ok(())
+    }
+
     pub fn launch_key(&self, token: &str) -> Result<LaunchKey> {
         let r = self
             .http
