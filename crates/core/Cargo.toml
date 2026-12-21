@@ -1,0 +1,23 @@
+﻿[package]
+name = "vrpg-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "РЇРґСЂРѕ Р»Р°СѓРЅС‡РµСЂР° VOID VRPG: РїСЂРёРІСЏР·РєР° СѓСЃС‚СЂРѕР№СЃС‚РІР°, РєР»СЋС‡ Р·Р°РїСѓСЃРєР°, Р·Р°РїСѓСЃРє РёРіСЂС‹"
+
+[dependencies]
+anyhow = "1"
+dirs = "6"
+rand = "0.9"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+url = "2"
+
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3", features = ["windows-native"] }
+winreg = "0.55"
+
+[target.'cfg(unix)'.dependencies]
+keyring = { version = "3", features = ["sync-secret-service"] }
