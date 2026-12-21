@@ -4,3 +4,4 @@ target/
 Thumbs.db
 docs/mockups/launcher.html
 *.qmlls.ini
+dist/
