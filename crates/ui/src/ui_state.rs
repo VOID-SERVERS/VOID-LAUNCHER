@@ -35,6 +35,8 @@ pub mod qobject {
         #[qproperty(QString, after_launch, cxx_name = "afterLaunch")]
         #[qproperty(QString, lang)]
         #[qproperty(bool, privacy_accepted, cxx_name = "privacyAccepted")]
+        #[qproperty(QString, pinned_json, cxx_name = "pinnedJson")]
+        #[qproperty(QString, hidden_json, cxx_name = "hiddenJson")]
         #[qproperty(QString, version)]
         #[qproperty(QString, steam_id, cxx_name = "steamId")]
         type Ui = super::UiRust;
@@ -54,6 +56,14 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "applyPrefs"]
         fn apply_prefs(self: Pin<&mut Ui>, hide_incompatible: bool, after_launch: &QString, lang: &QString);
+
+        #[qinvokable]
+        #[cxx_name = "togglePinned"]
+        fn toggle_pinned(self: Pin<&mut Ui>, slug: &QString);
+
+        #[qinvokable]
+        #[cxx_name = "toggleHidden"]
+        fn toggle_hidden(self: Pin<&mut Ui>, slug: &QString);
 
         #[qinvokable]
         #[cxx_name = "acceptPrivacy"]
@@ -93,6 +103,8 @@ pub struct UiRust {
     after_launch: QString,
     lang: QString,
     privacy_accepted: bool,
+    pinned_json: QString,
+    hidden_json: QString,
     version: QString,
     steam_id: QString,
 }
@@ -122,6 +134,8 @@ impl Default for UiRust {
             after_launch: QString::from("window"),
             lang: QString::from("auto"),
             privacy_accepted: true,
+            pinned_json: QString::from("[]"),
+            hidden_json: QString::from("[]"),
             version: QString::from(env!("CARGO_PKG_VERSION")),
             steam_id: q(),
         }
@@ -202,6 +216,28 @@ impl qobject::Ui {
         });
     }
 
+    pub fn toggle_pinned(mut self: Pin<&mut Self>, slug: &QString) {
+        let slug = slug.to_string();
+        let mut list = toggled(&self.pinned_json().to_string(), &slug);
+        // Скрытую сборку закреплять нельзя
+        list.retain(|s| s != &slug || !from_json(&self.hidden_json().to_string()).contains(&slug));
+        self.as_mut().set_pinned_json(QString::from(to_json(&list).as_str()));
+        update_settings(|u| u.pinned = list);
+    }
+
+    pub fn toggle_hidden(mut self: Pin<&mut Self>, slug: &QString) {
+        let slug = slug.to_string();
+        let hidden = toggled(&self.hidden_json().to_string(), &slug);
+        let mut pinned = from_json(&self.pinned_json().to_string());
+        pinned.retain(|s| s != &slug);
+        self.as_mut().set_hidden_json(QString::from(to_json(&hidden).as_str()));
+        self.as_mut().set_pinned_json(QString::from(to_json(&pinned).as_str()));
+        update_settings(|u| {
+            u.hidden = hidden;
+            u.pinned = pinned;
+        });
+    }
+
     pub fn accept_privacy(mut self: Pin<&mut Self>) {
         self.as_mut().set_privacy_accepted(true);
         update_settings(|u| u.privacy_accepted = true);
@@ -229,7 +265,40 @@ impl Initialize for qobject::Ui {
         self.as_mut().set_after_launch(QString::from(cfg.ui.after_launch.as_str()));
         self.as_mut().set_lang(QString::from(cfg.ui.lang.as_str()));
         self.as_mut().set_privacy_accepted(cfg.ui.privacy_accepted);
+        self.as_mut().set_pinned_json(QString::from(to_json(&cfg.ui.pinned).as_str()));
+        self.as_mut().set_hidden_json(QString::from(to_json(&cfg.ui.hidden).as_str()));
         let id = vrpg_core::steam::active_steam_id().map(|v| v.to_string()).unwrap_or_default();
         self.as_mut().set_steam_id(QString::from(id.as_str()));
+    }
+}
+
+fn from_json(s: &str) -> Vec<String> {
+    serde_json::from_str(s).unwrap_or_default()
+}
+
+fn to_json(v: &[String]) -> String {
+    serde_json::to_string(v).unwrap_or_else(|_| "[]".into())
+}
+
+/// Добавляет элемент в список, а если он уже есть — убирает.
+fn toggled(json: &str, slug: &str) -> Vec<String> {
+    let mut v = from_json(json);
+    if let Some(i) = v.iter().position(|s| s == slug) {
+        v.remove(i);
+    } else {
+        v.push(slug.to_string());
+    }
+    v
+}
+
+#[cfg(test)]
+mod list_tests {
+    use super::*;
+
+    #[test]
+    fn toggled_adds_then_removes() {
+        let a = toggled("[]", "x");
+        assert_eq!(a, vec!["x"]);
+        assert!(toggled(&to_json(&a), "x").is_empty());
     }
 }

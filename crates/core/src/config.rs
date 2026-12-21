@@ -47,6 +47,12 @@ pub struct UiSettings {
     /// Канал обновлений лаунчера: `stable` или `beta`.
     #[serde(default = "default_channel")]
     pub channel: String,
+    /// Закреплённые сборки (показываются первыми).
+    #[serde(default)]
+    pub pinned: Vec<String>,
+    /// Скрытые сборки (их можно вернуть в настройках).
+    #[serde(default)]
+    pub hidden: Vec<String>,
 }
 
 fn default_channel() -> String {
@@ -63,7 +69,7 @@ fn default_lang() -> String {
 
 impl Default for UiSettings {
     fn default() -> Self {
-        Self { theme: "dark".into(), accent: "#7c5cff".into(), window: WindowState::default(), sidebar_collapsed: false, hide_incompatible: false, after_launch: default_after(), lang: default_lang(), privacy_accepted: false, channel: default_channel() }
+        Self { theme: "dark".into(), accent: "#7c5cff".into(), window: WindowState::default(), sidebar_collapsed: false, hide_incompatible: false, after_launch: default_after(), lang: default_lang(), privacy_accepted: false, channel: default_channel(), pinned: vec![], hidden: vec![] }
     }
 }
 

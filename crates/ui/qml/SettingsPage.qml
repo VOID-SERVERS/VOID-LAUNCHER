@@ -14,6 +14,13 @@ Flickable {
         background: Item {}
     }
 
+    property var builds: []
+    readonly property var hiddenBuilds: {
+        var h = []
+        try { h = JSON.parse(Ui.hiddenJson) } catch (e) {}
+        return builds.filter(function (b) { return h.indexOf(b.slug) >= 0 })
+    }
+
     readonly property var swatches: ["#7c5cff", "#4fd1c5", "#3ecf8e", "#f5b042", "#ef5b6b", "#4a8fe0"]
 
     Column {
@@ -128,6 +135,33 @@ Flickable {
                     text: qsTr("Это единственные настройки внешнего вида.")
                     color: Ui.muted
                     font.pixelSize: 12
+                }
+            }
+        }
+
+        // Скрытые сборки: вернуть в список
+        Rectangle {
+            visible: root.hiddenBuilds.length > 0
+            width: parent.width
+            height: hid.height + 28
+            radius: 12
+            color: Ui.panel
+            border.color: Ui.line
+            Column {
+                id: hid
+                x: 18
+                y: 14
+                width: parent.width - 36
+                spacing: 10
+                Text { text: qsTr("Скрытые сборки"); color: Ui.text; font.pixelSize: 15; font.bold: true }
+                Repeater {
+                    model: root.hiddenBuilds
+                    delegate: Row {
+                        required property var modelData
+                        spacing: 12
+                        Text { width: hid.width - 120; anchors.verticalCenter: parent.verticalCenter; text: modelData.title; color: Ui.text; font.pixelSize: 13; elide: Text.ElideRight }
+                        AppButton { text: qsTr("Показать"); onClicked: Ui.toggleHidden(modelData.slug) }
+                    }
                 }
             }
         }

@@ -17,7 +17,17 @@ ApplicationWindow {
     property string page: "home"
     readonly property string lang: Ui.lang === "auto" ? (Qt.locale().name.indexOf("ru") === 0 ? "ru" : "en") : Ui.lang
     onLangChanged: Qt.uiLanguage = lang
-    property var buildList: parseJson(Launcher.buildsJson)
+    property var allBuilds: parseJson(Launcher.buildsJson)
+    // Закреплённые сверху, скрытые не показываем
+    property var buildList: {
+        var pinned = parseJson(Ui.pinnedJson), hidden = parseJson(Ui.hiddenJson), a = [], b = []
+        for (var i = 0; i < allBuilds.length; i++) {
+            var s = allBuilds[i]
+            if (hidden.indexOf(s.slug) >= 0) continue
+            if (pinned.indexOf(s.slug) >= 0) a.push(s); else b.push(s)
+        }
+        return a.concat(b)
+    }
     property var newsList: parseJson(Launcher.newsJson)
     function parseJson(s) {
         try { return s ? JSON.parse(s) : [] } catch (e) { return [] }
@@ -265,7 +275,7 @@ ApplicationWindow {
                     }
                 }
                 Component { id: homePage; HomePage { builds: win.buildList; news: win.newsList; lang: win.lang; onOpenBuild: function (s) { win.openBuild(s) } } }
-                Component { id: settingsPage; SettingsPage {} }
+                Component { id: settingsPage; SettingsPage { builds: win.allBuilds } }
                 Component {
                     id: buildStub
                     BuildPage {

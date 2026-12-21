@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 import org.voidservers.launcher
 
 // Боковое меню: свёртка, «Главная», список сборок с кнопкой обновления, «Настройки» и аккаунт внизу.
@@ -185,7 +186,26 @@ Rectangle {
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                onClicked: root.navigate("build:" + key)
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                onClicked: function (m) {
+                    if (m.button === Qt.RightButton) menu.popup()
+                    else root.navigate("build:" + key)
+                }
+            }
+            Menu {
+                id: menu
+                readonly property bool pinned: Ui.pinnedJson.indexOf('"' + key + '"') >= 0
+                MenuItem { text: menu.pinned ? qsTr("Открепить") : qsTr("Закрепить"); onTriggered: Ui.togglePinned(key) }
+                MenuItem { text: qsTr("Скрыть"); onTriggered: Ui.toggleHidden(key) }
+            }
+            Text {
+                visible: Ui.pinnedJson.indexOf('"' + key + '"') >= 0 && !root.collapsed
+                anchors.right: parent.right
+                anchors.rightMargin: 10
+                anchors.verticalCenter: parent.verticalCenter
+                text: "•"
+                color: Ui.accent
+                font.pixelSize: 16
             }
         }
     }

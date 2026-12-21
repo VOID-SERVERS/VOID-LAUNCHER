@@ -111,5 +111,10 @@
   "Нет связи с сервером. Проверьте интернет и повторите": "Cannot reach the server. Check your internet connection and try again",
   "Не удалось записать файлы: у лаунчера нет прав на эту папку. Выберите другую папку для игры": "Could not write files: the launcher has no permission for this folder. Choose another game folder",
   "На диске не хватает места. Освободите место и повторите": "Not enough disk space. Free up space and try again",
-  "Файл занят другой программой. Закройте игру и повторите": "A file is in use by another program. Close the game and try again"
+  "Файл занят другой программой. Закройте игру и повторите": "A file is in use by another program. Close the game and try again",
+  "Закрепить": "Pin",
+  "Открепить": "Unpin",
+  "Скрыть": "Hide",
+  "Скрытые сборки": "Hidden builds",
+  "Показать": "Show"
 }
