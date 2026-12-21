@@ -85,6 +85,14 @@ ApplicationWindow {
         function onErrorChanged() { console.log("STATE error=" + Launcher.error) }
     }
 
+    Connections {
+        target: Content
+        enabled: win.argValue("logstate") !== ""
+        function onResultsChanged() { console.log("STATE results=" + Content.results.length) }
+        function onErrorChanged() { console.log("STATE content error=" + Content.error) }
+        function onSearchingChanged() { console.log("STATE searching=" + Content.searching) }
+    }
+
     onClosing: Ui.saveWindow(x, y, width, height, maximized)
 
     Timer {
@@ -155,6 +163,7 @@ ApplicationWindow {
                     BuildPage {
                         lang: win.lang
                         tab: win.argValue("tab") || "overview"
+                        demoContent: win.argValue("opencontent") !== ""
                         build: {
                             var slug = win.page.substring(6)
                             for (var i = 0; i < win.buildList.length; i++)

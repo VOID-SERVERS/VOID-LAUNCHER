@@ -14,6 +14,7 @@ pub mod api;
 pub mod config;
 pub mod game;
 pub mod launch;
+pub mod modrinth;
 pub mod link;
 pub mod steam;
 pub mod store;

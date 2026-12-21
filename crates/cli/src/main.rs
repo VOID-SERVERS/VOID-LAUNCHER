@@ -61,6 +61,20 @@ enum Cmd {
         #[arg(long)]
         editable: Vec<String>,
     },
+    /// Установить проект с Modrinth в каталог сборки (с зависимостями и проверкой хэша)
+    Content {
+        /// Идентификатор или короткое имя проекта на Modrinth
+        project: String,
+        /// Каталог игры
+        dir: std::path::PathBuf,
+        #[arg(long)]
+        mc: String,
+        #[arg(long, default_value = "neoforge")]
+        loader: String,
+        /// mod, resourcepack или shader
+        #[arg(long, default_value = "mod")]
+        kind: String,
+    },
     /// Забыть токен на этом устройстве (на сайте устройство отзывается отдельно)
     Unlink,
 }
@@ -94,6 +108,19 @@ fn run() -> Result<()> {
                 }
             })?;
             println!("Готово: ревизия {}, скачано {}, восстановлено {}, удалено {}", m.revision, rep.downloaded, rep.restored, rep.removed);
+            Ok(())
+        }
+        Cmd::Content { project, dir, mc, loader, kind } => {
+            use vrpg_core::modrinth::{self, Kind, Modrinth};
+            let kind = Kind::parse(&kind).context("kind: mod, resourcepack или shader")?;
+            let m = Modrinth::new()?;
+            let have = modrinth::list_installed(&dir).into_iter().map(|i| i.project_id).collect();
+            let plan = m.resolve(kind, &project, &mc, &loader, &have, &[])?;
+            for p in &plan {
+                println!("{}{} {} -> {} ({} байт)", if p.dependency { "зависимость: " } else { "" }, p.title, p.version, p.path, p.size);
+            }
+            m.install(&dir, &plan, &mut |_, _, _| {})?;
+            println!("Установлено: {}", plan.len());
             Ok(())
         }
         Cmd::Unlink => {

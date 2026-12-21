@@ -1,0 +1,537 @@
+//! Modrinth: поиск модов, ресурспаков и шейдеров, проверка совместимости со сборкой, зависимости,
+//! установка с проверкой хэша и учёт установленного.
+//!
+//! Файлы игрока кладутся в разрешённые места: моды как `mods/user_<имя>.jar`, ресурспаки и шейдеры в свои каталоги.
+//! Лаунчер добавляет эти маски к правилам сборки (`sync::with_user_areas`), поэтому они не считаются лишними.
+
+use crate::api::Rules;
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha512};
+use std::collections::HashSet;
+use std::path::Path;
+use std::time::Duration;
+
+const DEFAULT_BASE: &str = "https://api.modrinth.com/v2";
+const CONTENT_FILE: &str = ".vrpg/content.json";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Mod,
+    ResourcePack,
+    Shader,
+}
+
+impl Kind {
+    pub fn parse(s: &str) -> Option<Kind> {
+        match s {
+            "mod" => Some(Kind::Mod),
+            "resourcepack" => Some(Kind::ResourcePack),
+            "shader" => Some(Kind::Shader),
+            _ => None,
+        }
+    }
+    pub fn project_type(self) -> &'static str {
+        match self {
+            Kind::Mod => "mod",
+            Kind::ResourcePack => "resourcepack",
+            Kind::Shader => "shader",
+        }
+    }
+    pub fn dir(self) -> &'static str {
+        match self {
+            Kind::Mod => "mods",
+            Kind::ResourcePack => "resourcepacks",
+            Kind::Shader => "shaderpacks",
+        }
+    }
+}
+
+/// Маски, которые игрок может менять независимо от сборки: его контент, настройки, сохранения.
+pub fn with_user_areas(mut rules: Rules) -> Rules {
+    for p in ["mods/user_*.jar", "resourcepacks/**", "shaderpacks/**", "saves/**", "screenshots/**", "logs/**", "crash-reports/**", "options.txt", "servers.dat"] {
+        if !rules.editable.iter().any(|e| e == p) {
+            rules.editable.push(p.to_string());
+        }
+    }
+    rules
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct Hit {
+    pub project_id: String,
+    pub slug: String,
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub icon_url: Option<String>,
+    #[serde(default)]
+    pub downloads: u64,
+    #[serde(default)]
+    pub author: String,
+    #[serde(default)]
+    pub versions: Vec<String>,
+    #[serde(default)]
+    pub categories: Vec<String>,
+    /// Заполняется лаунчером: путь к иконке в формате PNG (WebP из Modrinth конвертируется и кэшируется).
+    #[serde(default)]
+    pub icon_path: String,
+    /// Заполняется лаунчером: подходит ли проект версии и загрузчику сборки.
+    #[serde(default)]
+    pub compatible: bool,
+    /// Заполняется лаунчером: запрещён правилами сборки.
+    #[serde(default)]
+    pub banned: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct SearchResult {
+    hits: Vec<Hit>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Hashes {
+    #[serde(default)]
+    pub sha512: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct VFile {
+    pub url: String,
+    pub filename: String,
+    #[serde(default)]
+    pub primary: bool,
+    #[serde(default)]
+    pub size: u64,
+    pub hashes: Hashes,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Dep {
+    pub project_id: Option<String>,
+    pub dependency_type: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Version {
+    pub id: String,
+    pub project_id: String,
+    #[serde(default)]
+    pub version_number: String,
+    #[serde(default)]
+    pub version_type: String,
+    pub files: Vec<VFile>,
+    #[serde(default)]
+    pub dependencies: Vec<Dep>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Project {
+    title: String,
+    slug: String,
+}
+
+/// Один шаг установки: что скачать и куда положить.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Planned {
+    pub project_id: String,
+    pub slug: String,
+    pub title: String,
+    pub version_id: String,
+    pub version: String,
+    pub kind: Kind,
+    /// Относительный путь установленного файла.
+    pub path: String,
+    pub url: String,
+    pub size: u64,
+    pub sha512: String,
+    /// Установка как зависимость другого проекта.
+    pub dependency: bool,
+}
+
+/// Запись об установленном контенте.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Installed {
+    pub project_id: String,
+    pub slug: String,
+    pub title: String,
+    pub version: String,
+    pub kind: Kind,
+    pub path: String,
+}
+
+pub struct Modrinth {
+    base: String,
+    http: reqwest::blocking::Client,
+}
+
+impl Modrinth {
+    pub fn new() -> Result<Self> {
+        Self::with_base(DEFAULT_BASE)
+    }
+
+    pub fn with_base(base: &str) -> Result<Self> {
+        // Modrinth требует понятный User-Agent с контактом проекта
+        let http = reqwest::blocking::Client::builder()
+            .user_agent(concat!("VOID-Servers/vrpg-launcher/", env!("CARGO_PKG_VERSION"), " (contact@encdev.uk)"))
+            .timeout(Duration::from_secs(30))
+            .build()?;
+        Ok(Self { base: base.trim_end_matches('/').to_string(), http })
+    }
+
+    fn get<T: serde::de::DeserializeOwned>(&self, path: &str, query: &[(&str, String)]) -> Result<T> {
+        let r = self.http.get(format!("{}{}", self.base, path)).query(query).send().context("Modrinth недоступен")?;
+        if r.status().as_u16() == 429 {
+            bail!("Modrinth просит подождать: слишком много запросов");
+        }
+        if !r.status().is_success() {
+            bail!("Modrinth вернул ошибку {}", r.status().as_u16());
+        }
+        r.json().context("некорректный ответ Modrinth")
+    }
+
+    /// Ищет проекты. Совместимость определяется по версиям и категориям (загрузчику) самого проекта.
+    pub fn search(&self, kind: Kind, query: &str, mc: &str, loader: &str, banned: &[String], offset: u32) -> Result<Vec<Hit>> {
+        let facets = format!("[[\"project_type:{}\"]]", kind.project_type());
+        let res: SearchResult = self.get(
+            "/search",
+            &[("query", query.to_string()), ("facets", facets), ("limit", "20".into()), ("offset", offset.to_string()), ("index", if query.is_empty() { "downloads" } else { "relevance" }.into())],
+        )?;
+        let mut hits = res.hits;
+        for h in &mut hits {
+            let version_ok = h.versions.iter().any(|v| v == mc);
+            let loader_ok = kind != Kind::Mod || loader.is_empty() || loader == "vanilla" || h.categories.iter().any(|c| c == loader);
+            h.compatible = version_ok && loader_ok;
+            h.banned = is_banned(banned, &h.project_id, &h.slug);
+            if h.banned {
+                h.compatible = false;
+            }
+        }
+        Ok(hits)
+    }
+
+    /// Скачивает иконки результатов поиска и кладёт в кэш как PNG: Qt без плагина WebP их не показал бы.
+    pub fn cache_icons(&self, hits: &mut [Hit], dir: &Path) {
+        let _ = std::fs::create_dir_all(dir);
+        std::thread::scope(|s| {
+            for h in hits.iter_mut() {
+                let Some(url) = h.icon_url.clone().filter(|u| u.starts_with("https://")) else { continue };
+                let key: String = Sha512::digest(url.as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect();
+                let path = dir.join(format!("{key}.png"));
+                let http = self.http.clone();
+                s.spawn(move || {
+                    if !path.exists() {
+                        let Ok(r) = http.get(&url).send() else { return };
+                        let Ok(bytes) = r.bytes() else { return };
+                        if bytes.len() > 1_000_000 {
+                            return;
+                        }
+                        let Ok(png) = to_png(&bytes) else { return };
+                        let _ = std::fs::write(&path, png);
+                    }
+                    if path.exists() {
+                        h.icon_path = path.to_string_lossy().into_owned();
+                    }
+                });
+            }
+        });
+    }
+
+    /// Лучшая подходящая версия проекта: релизы предпочтительнее бета-версий.
+    pub fn best_version(&self, kind: Kind, project: &str, mc: &str, loader: &str) -> Result<Option<Version>> {
+        let mut q = vec![("game_versions", format!("[\"{mc}\"]"))];
+        if kind == Kind::Mod && !loader.is_empty() && loader != "vanilla" {
+            q.push(("loaders", format!("[\"{loader}\"]")));
+        }
+        let versions: Vec<Version> = self.get(&format!("/project/{project}/version"), &q)?;
+        let pick = versions.iter().find(|v| v.version_type == "release").or_else(|| versions.first()).cloned();
+        Ok(pick)
+    }
+
+    /// Строит план установки: выбранный проект и его обязательные зависимости, которых ещё нет.
+    pub fn resolve(&self, kind: Kind, project: &str, mc: &str, loader: &str, installed: &HashSet<String>, banned: &[String]) -> Result<Vec<Planned>> {
+        let mut out = Vec::new();
+        let mut seen = installed.clone();
+        self.resolve_into(kind, project, mc, loader, &mut seen, banned, false, 0, &mut out)?;
+        Ok(out)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_into(&self, kind: Kind, project: &str, mc: &str, loader: &str, seen: &mut HashSet<String>, banned: &[String], dependency: bool, depth: u8, out: &mut Vec<Planned>) -> Result<()> {
+        if depth > 8 {
+            bail!("слишком глубокая цепочка зависимостей");
+        }
+        if seen.contains(project) {
+            return Ok(());
+        }
+        let info: Project = self.get(&format!("/project/{project}"), &[])?;
+        if is_banned(banned, project, &info.slug) {
+            bail!("«{}» запрещён правилами сборки", info.title);
+        }
+        let v = self.best_version(kind, project, mc, loader)?.with_context(|| format!("для «{}» нет версии под Minecraft {mc}", info.title))?;
+        seen.insert(project.to_string());
+        seen.insert(v.project_id.clone());
+        let file = v.files.iter().find(|f| f.primary).or_else(|| v.files.first()).context("у версии нет файлов")?;
+        let name = safe_file_name(&file.filename)?;
+        let path = match kind {
+            Kind::Mod => format!("mods/user_{name}"),
+            k => format!("{}/{name}", k.dir()),
+        };
+        for d in &v.dependencies {
+            if d.dependency_type == "required" {
+                if let Some(pid) = &d.project_id {
+                    self.resolve_into(Kind::Mod, pid, mc, loader, seen, banned, true, depth + 1, out)?;
+                }
+            }
+        }
+        out.push(Planned {
+            project_id: v.project_id.clone(),
+            slug: info.slug,
+            title: info.title,
+            version_id: v.id.clone(),
+            version: v.version_number.clone(),
+            kind,
+            path,
+            url: file.url.clone(),
+            size: file.size,
+            sha512: file.hashes.sha512.to_lowercase(),
+            dependency,
+        });
+        Ok(())
+    }
+
+    /// Скачивает и ставит файлы плана. `progress(готово_байт, всего_байт, имя)`. Хэш проверяется до переименования.
+    pub fn install(&self, root: &Path, plan: &[Planned], progress: &mut dyn FnMut(u64, u64, &str)) -> Result<()> {
+        let total: u64 = plan.iter().map(|p| p.size).sum();
+        let mut done = 0u64;
+        for p in plan {
+            progress(done, total, &p.title);
+            let rel = crate::sync::safe_rel(&p.path)?;
+            let full = root.join(&rel);
+            std::fs::create_dir_all(full.parent().unwrap())?;
+            let mut r = self.http.get(&p.url).send().context("не удалось скачать файл")?;
+            if !r.status().is_success() {
+                bail!("файл «{}» не скачан (код {})", p.title, r.status().as_u16());
+            }
+            let part = full.with_extension("part");
+            let mut h = Sha512::new();
+            {
+                let mut f = std::fs::File::create(&part)?;
+                let mut buf = vec![0u8; 64 * 1024];
+                loop {
+                    let n = std::io::Read::read(&mut r, &mut buf)?;
+                    if n == 0 {
+                        break;
+                    }
+                    h.update(&buf[..n]);
+                    std::io::Write::write_all(&mut f, &buf[..n])?;
+                }
+            }
+            let got: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+            if !p.sha512.is_empty() && got != p.sha512 {
+                let _ = std::fs::remove_file(&part);
+                bail!("контрольная сумма «{}» не совпала, файл не установлен", p.title);
+            }
+            if full.exists() {
+                std::fs::remove_file(&full)?;
+            }
+            std::fs::rename(&part, &full)?;
+            record(root, Installed { project_id: p.project_id.clone(), slug: p.slug.clone(), title: p.title.clone(), version: p.version.clone(), kind: p.kind, path: p.path.clone() })?;
+            done += p.size;
+        }
+        progress(total, total, "");
+        Ok(())
+    }
+}
+
+/// Перекодирует картинку (PNG, WebP) в PNG.
+pub fn to_png(bytes: &[u8]) -> Result<Vec<u8>> {
+    let img = image::load_from_memory(bytes).context("неизвестный формат картинки")?;
+    let mut out = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut out, image::ImageFormat::Png)?;
+    Ok(out.into_inner())
+}
+
+fn is_banned(banned: &[String], id: &str, slug: &str) -> bool {
+    banned.iter().any(|b| b.eq_ignore_ascii_case(id) || b.eq_ignore_ascii_case(slug))
+}
+
+/// Имя файла из ответа внешнего сервиса: без путей и управляющих символов.
+fn safe_file_name(n: &str) -> Result<String> {
+    if n.is_empty() || n.contains(['/', '\\', ':']) || n.contains("..") || n.chars().any(|c| c.is_control()) {
+        bail!("недопустимое имя файла: {n}");
+    }
+    Ok(n.to_string())
+}
+
+pub fn list_installed(root: &Path) -> Vec<Installed> {
+    std::fs::read_to_string(root.join(CONTENT_FILE)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+fn save_list(root: &Path, list: &[Installed]) -> Result<()> {
+    let p = root.join(CONTENT_FILE);
+    std::fs::create_dir_all(p.parent().unwrap())?;
+    std::fs::write(p, serde_json::to_string_pretty(list)?)?;
+    Ok(())
+}
+
+fn record(root: &Path, item: Installed) -> Result<()> {
+    let mut list = list_installed(root);
+    list.retain(|i| i.project_id != item.project_id);
+    list.push(item);
+    save_list(root, &list)
+}
+
+/// Удаляет установленный проект и его файл.
+pub fn uninstall(root: &Path, project_id: &str) -> Result<()> {
+    let mut list = list_installed(root);
+    if let Some(i) = list.iter().find(|i| i.project_id == project_id) {
+        let full = root.join(crate::sync::safe_rel(&i.path)?);
+        match std::fs::remove_file(&full) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e).context("не удалось удалить файл"),
+        }
+    }
+    list.retain(|i| i.project_id != project_id);
+    save_list(root, &list)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    /// Фальшивый Modrinth: отвечает по подстроке строки запроса.
+    fn server(routes: Vec<(&'static str, Vec<u8>)>, requests: usize) -> (String, std::thread::JoinHandle<()>) {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        let h = std::thread::spawn(move || {
+            for _ in 0..requests {
+                let (mut s, _) = l.accept().unwrap();
+                let mut buf = [0u8; 8192];
+                let n = s.read(&mut buf).unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                let line = req.lines().next().unwrap_or("").to_string();
+                let body = routes.iter().find(|(k, _)| line.contains(k)).map(|(_, b)| b.clone());
+                let (status, body) = match body {
+                    Some(b) => (200, b),
+                    None => (404, b"{}".to_vec()),
+                };
+                let head = format!("HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = s.write_all(head.as_bytes());
+                let _ = s.write_all(&body);
+            }
+        });
+        (url, h)
+    }
+
+    fn tmp(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("vrpg-mr-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn sha(b: &[u8]) -> String {
+        Sha512::digest(b).iter().map(|x| format!("{x:02x}")).collect()
+    }
+
+    #[test]
+    fn search_marks_compatibility_and_bans() {
+        let body = br#"{"hits":[
+          {"project_id":"A","slug":"good","title":"Good","versions":["26.4.1","26.3"],"categories":["neoforge","fabric"]},
+          {"project_id":"B","slug":"old","title":"Old","versions":["1.20"],"categories":["neoforge"]},
+          {"project_id":"C","slug":"fabriconly","title":"F","versions":["26.4.1"],"categories":["fabric"]},
+          {"project_id":"D","slug":"xray","title":"X","versions":["26.4.1"],"categories":["neoforge"]}]}"#;
+        let (url, h) = server(vec![("/search", body.to_vec())], 1);
+        let m = Modrinth::with_base(&url).unwrap();
+        let hits = m.search(Kind::Mod, "", "26.4.1", "neoforge", &["xray".to_string()], 0).unwrap();
+        let flags: Vec<_> = hits.iter().map(|h| (h.compatible, h.banned)).collect();
+        assert_eq!(flags, vec![(true, false), (false, false), (false, false), (false, true)]);
+        h.join().unwrap();
+    }
+
+    #[test]
+    fn resolve_adds_required_dependencies_once() {
+        let main_v = br#"[{"id":"v1","project_id":"MAIN","version_number":"1.0","version_type":"release",
+          "files":[{"url":"U","filename":"main.jar","primary":true,"size":3,"hashes":{"sha512":"x"}}],
+          "dependencies":[{"project_id":"LIB","dependency_type":"required"},{"project_id":"OPT","dependency_type":"optional"}]}]"#;
+        let lib_v = br#"[{"id":"v2","project_id":"LIB","version_number":"2.0","version_type":"release",
+          "files":[{"url":"U2","filename":"lib.jar","primary":true,"size":4,"hashes":{"sha512":"y"}}],"dependencies":[]}]"#;
+        let (url, h) = server(
+            vec![
+                ("/project/MAIN/version", main_v.to_vec()),
+                ("/project/LIB/version", lib_v.to_vec()),
+                ("/project/MAIN ", br#"{"title":"Main","slug":"main"}"#.to_vec()),
+                ("/project/LIB ", br#"{"title":"Lib","slug":"lib"}"#.to_vec()),
+            ],
+            4,
+        );
+        let m = Modrinth::with_base(&url).unwrap();
+        let plan = m.resolve(Kind::Mod, "MAIN", "26.4.1", "neoforge", &HashSet::new(), &[]).unwrap();
+        let names: Vec<_> = plan.iter().map(|p| (p.slug.as_str(), p.dependency, p.path.as_str())).collect();
+        assert_eq!(names, vec![("lib", true, "mods/user_lib.jar"), ("main", false, "mods/user_main.jar")]);
+        h.join().unwrap();
+    }
+
+    #[test]
+    fn banned_project_is_refused() {
+        let (url, h) = server(vec![("/project/X ", br#"{"title":"X-Ray","slug":"xray"}"#.to_vec())], 1);
+        let m = Modrinth::with_base(&url).unwrap();
+        let e = m.resolve(Kind::Mod, "X", "26.4.1", "neoforge", &HashSet::new(), &["xray".to_string()]).unwrap_err();
+        assert!(e.to_string().contains("запрещён"));
+        h.join().unwrap();
+    }
+
+    #[test]
+    fn install_verifies_hash_and_records() {
+        let root = tmp("install");
+        let data = b"jar-bytes".to_vec();
+        let (url, h) = server(vec![("/f/ok.jar", data.clone()), ("/f/bad.jar", b"other".to_vec())], 2);
+        let m = Modrinth::with_base(&url).unwrap();
+        let mk = |file: &str, hash: String| Planned {
+            project_id: "P".into(), slug: "p".into(), title: "P".into(), version_id: "v".into(), version: "1".into(),
+            kind: Kind::Mod, path: "mods/user_p.jar".into(), url: format!("{url}/f/{file}"), size: 9, sha512: hash, dependency: false,
+        };
+        // неверный хэш: файл не появляется
+        assert!(m.install(&root, &[mk("bad.jar", sha(&data))], &mut |_, _, _| {}).is_err());
+        assert!(!root.join("mods/user_p.jar").exists());
+        assert!(list_installed(&root).is_empty());
+        // верный хэш: файл и запись
+        m.install(&root, &[mk("ok.jar", sha(&data))], &mut |_, _, _| {}).unwrap();
+        assert_eq!(std::fs::read(root.join("mods/user_p.jar")).unwrap(), data);
+        assert_eq!(list_installed(&root).len(), 1);
+        uninstall(&root, "P").unwrap();
+        assert!(!root.join("mods/user_p.jar").exists() && list_installed(&root).is_empty());
+        h.join().unwrap();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn webp_is_converted_to_png() {
+        let img = image::RgbaImage::from_pixel(4, 4, image::Rgba([10, 200, 30, 255]));
+        let mut webp = std::io::Cursor::new(Vec::new());
+        image::codecs::webp::WebPEncoder::new_lossless(&mut webp).encode(img.as_raw(), 4, 4, image::ExtendedColorType::Rgba8).unwrap();
+        let png = to_png(&webp.into_inner()).unwrap();
+        assert_eq!(&png[1..4], b"PNG");
+        assert!(to_png(b"not an image").is_err());
+    }
+
+    #[test]
+    fn hostile_file_names_rejected() {
+        for n in ["../x.jar", "a/b.jar", "c:x.jar", ""] {
+            assert!(safe_file_name(n).is_err(), "{n}");
+        }
+        assert!(safe_file_name("ok-1.0.jar").is_ok());
+    }
+
+    #[test]
+    fn user_areas_are_added_once() {
+        let r = with_user_areas(with_user_areas(Rules::default()));
+        assert_eq!(r.editable.iter().filter(|e| *e == "mods/user_*.jar").count(), 1);
+    }
+}

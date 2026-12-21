@@ -31,6 +31,9 @@ pub mod qobject {
         #[qproperty(i32, win_h, cxx_name = "winH")]
         #[qproperty(bool, win_max, cxx_name = "winMax")]
         #[qproperty(bool, side_collapsed, cxx_name = "sideCollapsed")]
+        #[qproperty(bool, hide_incompatible, cxx_name = "hideIncompatible")]
+        #[qproperty(QString, after_launch, cxx_name = "afterLaunch")]
+        #[qproperty(QString, lang)]
         #[qproperty(QString, version)]
         #[qproperty(QString, steam_id, cxx_name = "steamId")]
         type Ui = super::UiRust;
@@ -46,6 +49,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "saveWindow"]
         fn save_window(self: Pin<&mut Ui>, x: i32, y: i32, w: i32, h: i32, maximized: bool);
+
+        #[qinvokable]
+        #[cxx_name = "applyPrefs"]
+        fn apply_prefs(self: Pin<&mut Ui>, hide_incompatible: bool, after_launch: &QString, lang: &QString);
 
         #[qinvokable]
         #[cxx_name = "applyCollapsed"]
@@ -77,6 +84,9 @@ pub struct UiRust {
     win_h: i32,
     win_max: bool,
     side_collapsed: bool,
+    hide_incompatible: bool,
+    after_launch: QString,
+    lang: QString,
     version: QString,
     steam_id: QString,
 }
@@ -102,6 +112,9 @@ impl Default for UiRust {
             win_h: 0,
             win_max: false,
             side_collapsed: false,
+            hide_incompatible: false,
+            after_launch: QString::from("window"),
+            lang: QString::from("auto"),
             version: QString::from(env!("CARGO_PKG_VERSION")),
             steam_id: q(),
         }
@@ -167,6 +180,20 @@ impl qobject::Ui {
         });
     }
 
+    pub fn apply_prefs(mut self: Pin<&mut Self>, hide_incompatible: bool, after_launch: &QString, lang: &QString) {
+        let (after, lang) = (after_launch.to_string(), lang.to_string());
+        let after = if ["window", "stay", "tray"].contains(&after.as_str()) { after } else { "window".into() };
+        let lang = if ["auto", "ru", "en"].contains(&lang.as_str()) { lang } else { "auto".into() };
+        self.as_mut().set_hide_incompatible(hide_incompatible);
+        self.as_mut().set_after_launch(QString::from(after.as_str()));
+        self.as_mut().set_lang(QString::from(lang.as_str()));
+        update_settings(|u| {
+            u.hide_incompatible = hide_incompatible;
+            u.after_launch = after;
+            u.lang = lang;
+        });
+    }
+
     pub fn apply_collapsed(mut self: Pin<&mut Self>, collapsed: bool) {
         self.as_mut().set_side_collapsed(collapsed);
         update_settings(|u| u.sidebar_collapsed = collapsed);
@@ -185,6 +212,9 @@ impl Initialize for qobject::Ui {
         self.as_mut().set_win_h(cfg.ui.window.height);
         self.as_mut().set_win_max(cfg.ui.window.maximized);
         self.as_mut().set_side_collapsed(cfg.ui.sidebar_collapsed);
+        self.as_mut().set_hide_incompatible(cfg.ui.hide_incompatible);
+        self.as_mut().set_after_launch(QString::from(cfg.ui.after_launch.as_str()));
+        self.as_mut().set_lang(QString::from(cfg.ui.lang.as_str()));
         let id = vrpg_core::steam::active_steam_id().map(|v| v.to_string()).unwrap_or_default();
         self.as_mut().set_steam_id(QString::from(id.as_str()));
     }

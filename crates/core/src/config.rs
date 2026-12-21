@@ -32,11 +32,28 @@ pub struct UiSettings {
     pub accent: String,
     pub window: WindowState,
     pub sidebar_collapsed: bool,
+    /// Скрывать в поиске контента то, что не подходит сборке (иначе такое показывается серым).
+    #[serde(default)]
+    pub hide_incompatible: bool,
+    /// Что делать лаунчеру после запуска игры: `window` (только окно журнала), `stay` или `tray`.
+    #[serde(default = "default_after")]
+    pub after_launch: String,
+    /// Язык интерфейса: `auto`, `ru` или `en`.
+    #[serde(default = "default_lang")]
+    pub lang: String,
+}
+
+fn default_after() -> String {
+    "window".into()
+}
+
+fn default_lang() -> String {
+    "auto".into()
 }
 
 impl Default for UiSettings {
     fn default() -> Self {
-        Self { theme: "dark".into(), accent: "#7c5cff".into(), window: WindowState::default(), sidebar_collapsed: false }
+        Self { theme: "dark".into(), accent: "#7c5cff".into(), window: WindowState::default(), sidebar_collapsed: false, hide_incompatible: false, after_launch: default_after(), lang: default_lang() }
     }
 }
 

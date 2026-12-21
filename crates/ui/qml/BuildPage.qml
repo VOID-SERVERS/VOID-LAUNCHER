@@ -9,6 +9,7 @@ Item {
     property var build: null
     property string lang: "ru"
     property string tab: "overview"
+    property bool demoContent: false
 
     readonly property string slug: build ? build.slug : ""
     readonly property var statusMap: parse(Game.statuses)
@@ -26,7 +27,7 @@ Item {
     function play() { Game.play(JSON.stringify(build)) }
 
     onBuildChanged: request()
-    Component.onCompleted: request()
+    Component.onCompleted: { request(); if (demoContent) { tab = "content"; Qt.callLater(function () { contentDialog.openIt() }) } }
 
     function phaseTitle() {
         switch (phase) {
@@ -278,13 +279,14 @@ Item {
 
     Component {
         id: contentTab
-        Text {
-            text: qsTr("Здесь будет установка модов, ресурспаков и шейдеров")
-            color: Ui.muted
-            font.pixelSize: 14
+        ContentTab {
+            build: root.build
+            locked: root.phase === "running"
+            onInstall: contentDialog.openIt()
         }
     }
 
+    ContentDialog { id: contentDialog; build: root.build; z: 5 }
     // ---------- Файлы ----------
     Component {
         id: filesTab

@@ -190,9 +190,10 @@ fn run_play(qt: &Qt, b: &Build, stop: &AtomicBool) -> anyhow::Result<()> {
     let root = cfg.build_dir(&b.slug)?;
     let settings = cfg.builds.get(&b.slug).cloned().unwrap_or_default();
     let src = source_for(b)?;
+    let rules = vrpg_core::modrinth::with_user_areas(b.rules.clone());
 
     set_phase(qt, "checking", -1.0, String::new());
-    let (manifest, report) = game::update(&root, &src, &b.rules, &mut |p| on_progress(qt, p))?;
+    let (manifest, report) = game::update(&root, &src, &rules, &mut |p| on_progress(qt, p))?;
     if report.restored > 0 {
         let n = report.restored;
         let _ = qt.queue(move |mut o| o.as_mut().set_message(q(&format!("Восстановлено файлов: {n}"))));
@@ -217,7 +218,7 @@ fn run_play(qt: &Qt, b: &Build, stop: &AtomicBool) -> anyhow::Result<()> {
     }
     set_phase(qt, "running", -1.0, String::new());
 
-    let outcome = game::guard(&root, &manifest, &b.rules, &mut child, Duration::from_secs(20), stop)?;
+    let outcome = game::guard(&root, &manifest, &rules, &mut child, Duration::from_secs(20), stop)?;
     for p in pumps {
         let _ = p.join();
     }
