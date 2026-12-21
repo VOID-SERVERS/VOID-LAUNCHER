@@ -55,6 +55,10 @@ pub struct Build {
     pub subtitle: String,
     #[serde(default)]
     pub description: std::collections::HashMap<String, String>,
+    #[serde(default, rename = "repoUrl")]
+    pub repo_url: String,
+    #[serde(default, rename = "ref")]
+    pub git_ref: String,
     #[serde(default, rename = "mcVersion")]
     pub mc_version: String,
     #[serde(default)]

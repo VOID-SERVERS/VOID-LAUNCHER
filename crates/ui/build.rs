@@ -10,6 +10,8 @@ fn main() {
         "qml/HomePage.qml",
         "qml/SettingsPage.qml",
         "qml/WelcomePage.qml",
+        "qml/AppButton.qml",
+        "qml/BuildPage.qml",
     ]))
     .qrc_resources([
         "assets/void-logo.svg",
@@ -31,5 +33,5 @@ fn main() {
         })
     };
 
-    builder.files(["src/ui_state.rs", "src/launcher_state.rs"]).build();
+    builder.files(["src/ui_state.rs", "src/launcher_state.rs", "src/game_state.rs"]).build();
 }

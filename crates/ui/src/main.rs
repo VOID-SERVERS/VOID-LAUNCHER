@@ -1,4 +1,5 @@
 mod palette;
+mod game_state;
 mod launcher_state;
 mod ui_state;
 

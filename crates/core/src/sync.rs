@@ -191,6 +191,24 @@ fn walk(dir: &Path, base: &Path, out: &mut Vec<String>) {
     }
 }
 
+/// Строит манифест по каталогу сборки. Ревизия — хэш списка «путь:хэш», поэтому она не зависит от git.
+pub fn generate_manifest(dir: &Path, build: &str, managed: &[String]) -> Result<Manifest> {
+    let mut paths = Vec::new();
+    walk(dir, dir, &mut paths);
+    paths.retain(|p| !p.starts_with(".vrpg/") && !p.starts_with(".git/") && p != "manifest.json");
+    paths.sort();
+    let mut files = Vec::new();
+    let mut rev = Sha256::new();
+    for p in paths {
+        safe_rel(&p)?;
+        let full = dir.join(safe_rel(&p)?);
+        let sha = hash_file(&full)?;
+        rev.update(format!("{p}:{sha}\n"));
+        files.push(FileEntry { size: fs::metadata(&full)?.len(), path: p, sha256: sha });
+    }
+    Ok(Manifest { version: 1, build: build.to_string(), revision: hex(&rev.finalize())[..16].to_string(), managed: managed.to_vec(), files })
+}
+
 /// Сверяет каталог игры с манифестом и строит план. Ничего не меняет на диске.
 pub fn plan(root: &Path, m: &Manifest, rules: &Rules, progress: &mut dyn FnMut(Progress)) -> Result<Plan> {
     let mut plan = Plan::default();
@@ -397,6 +415,22 @@ mod tests {
         assert!(apply(&root, &p, &src, &mut |_| {}).is_err());
         assert!(!root.join("mods/a.jar").exists());
         assert!(fs::read_dir(root.join("mods")).unwrap().next().is_none(), "остался .part");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn generated_manifest_matches_directory_and_changes_with_content() {
+        let root = tmp("gen");
+        fs::create_dir_all(root.join("mods")).unwrap();
+        fs::write(root.join("mods/a.jar"), b"a").unwrap();
+        fs::write(root.join("launch.json"), b"{}").unwrap();
+        fs::write(root.join("manifest.json"), b"old").unwrap();
+        let m1 = generate_manifest(&root, "t", &["mods".to_string()]).unwrap();
+        assert_eq!(m1.files.len(), 2, "manifest.json не входит в манифест");
+        assert!(plan(&root, &m1, &Rules::default(), &mut |_| {}).unwrap().is_clean());
+        fs::write(root.join("mods/a.jar"), b"b").unwrap();
+        let m2 = generate_manifest(&root, "t", &["mods".to_string()]).unwrap();
+        assert_ne!(m1.revision, m2.revision);
         let _ = fs::remove_dir_all(root);
     }
 

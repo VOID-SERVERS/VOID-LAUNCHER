@@ -66,6 +66,7 @@ ApplicationWindow {
                   description: { ru: "Ванильная RPG с общим миром, профессиями и сезонами.", en: "Vanilla RPG with a shared world, professions and seasons." } },
                 { slug: "creative", title: "Творческий", subtitle: "Void Creative", mcVersion: "26.4.1", loader: "neoforge", java: 25, main: false, description: { ru: "Строительство без ограничений." } }
             ])
+            Game.statuses = JSON.stringify({ "void-vrpg": argValue("fakestatus") || "ready", creative: "notinstalled" })
             Launcher.newsJson = JSON.stringify([
                 { id: 2, title: { ru: "Сезон 3 стартует в субботу" }, body: { ru: "Новая карта мира, обновлённые профессии и баланс экономики." }, publishedAt: "2026-12-18T10:00:00Z" },
                 { id: 1, title: { ru: "Запуск Void Launcher" }, body: { ru: "Теперь играть можно через лаунчер: быстрый вход и автоматические обновления." }, publishedAt: "2026-12-10T10:00:00Z" }
@@ -151,12 +152,14 @@ ApplicationWindow {
                 Component { id: settingsPage; SettingsPage {} }
                 Component {
                     id: buildStub
-                    Item {
-                        Text {
-                            anchors.centerIn: parent
-                            text: "Профиль сборки появится на следующем этапе"
-                            color: Ui.muted
-                            font.pixelSize: 14
+                    BuildPage {
+                        lang: win.lang
+                        tab: win.argValue("tab") || "overview"
+                        build: {
+                            var slug = win.page.substring(6)
+                            for (var i = 0; i < win.buildList.length; i++)
+                                if (win.buildList[i].slug === slug) return win.buildList[i]
+                            return null
                         }
                     }
                 }

@@ -1,0 +1,344 @@
+//! Игра: профиль запуска из сборки, поиск Java, обновление файлов, запуск и постпроверка работающей игры.
+//!
+//! Сборка приносит `launch.json` (главный класс, classpath, аргументы). Лаунчер подставляет в него
+//! каталог игры и SteamID, находит нужную Java и стартует процесс с ключом запуска в окружении.
+
+use crate::api::Rules;
+use crate::config::BuildSettings;
+use crate::launch::{ENV_KEY, ENV_STEAM_ID, Prepared};
+use crate::sync::{self, Manifest, Plan, Progress, Source};
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+const STATE_FILE: &str = ".vrpg/state.json";
+const PROFILE_FILE: &str = "launch.json";
+
+/// Что лаунчер помнит об установленной сборке.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct InstallState {
+    pub revision: String,
+}
+
+pub fn read_state(root: &Path) -> Option<InstallState> {
+    serde_json::from_str(&std::fs::read_to_string(root.join(STATE_FILE)).ok()?).ok()
+}
+
+fn write_state(root: &Path, s: &InstallState) -> Result<()> {
+    let p = root.join(STATE_FILE);
+    std::fs::create_dir_all(p.parent().unwrap())?;
+    std::fs::write(p, serde_json::to_string_pretty(s)?)?;
+    Ok(())
+}
+
+/// Состояние сборки на этом компьютере относительно эталона.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuildStatus {
+    NotInstalled,
+    UpdateAvailable,
+    Ready,
+}
+
+/// Определяет статус по сохранённой ревизии и манифесту источника (локальная сверка файлов — при запуске).
+pub fn status(root: &Path, remote: &Manifest) -> BuildStatus {
+    match read_state(root) {
+        None => BuildStatus::NotInstalled,
+        Some(s) if s.revision != remote.revision => BuildStatus::UpdateAvailable,
+        Some(_) => BuildStatus::Ready,
+    }
+}
+
+/// Результат подготовки файлов к запуску.
+#[derive(Debug, PartialEq)]
+pub struct SyncReport {
+    pub restored: usize,
+    pub downloaded: usize,
+    pub removed: usize,
+}
+
+/// Проверка файлов → удаление лишнего → докачка. В конце повторная сверка: расхождение — ошибка.
+pub fn update(root: &Path, src: &dyn Source, rules: &Rules, progress: &mut dyn FnMut(Progress)) -> Result<(Manifest, SyncReport)> {
+    std::fs::create_dir_all(root)?;
+    let m = src.manifest()?;
+    let plan = sync::plan(root, &m, rules, progress)?;
+    sync::apply(root, &plan, src, progress)?;
+    let again = sync::plan(root, &m, rules, &mut |_| {})?;
+    if !again.is_clean() {
+        bail!("файлы сборки не совпали с эталоном после обновления");
+    }
+    write_state(root, &InstallState { revision: m.revision.clone() })?;
+    let report = SyncReport { restored: plan.restored, downloaded: plan.download.len(), removed: plan.delete.len() };
+    Ok((m, report))
+}
+
+/// Профиль запуска из сборки.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct Profile {
+    /// Нужная мажорная версия Java.
+    pub java: u32,
+    #[serde(rename = "mainClass")]
+    pub main_class: String,
+    pub classpath: Vec<String>,
+    #[serde(default, rename = "jvmArgs")]
+    pub jvm_args: Vec<String>,
+    #[serde(default, rename = "gameArgs")]
+    pub game_args: Vec<String>,
+}
+
+pub fn read_profile(root: &Path) -> Result<Profile> {
+    let text = std::fs::read_to_string(root.join(PROFILE_FILE)).context("в сборке нет launch.json")?;
+    serde_json::from_str(&text).context("launch.json повреждён")
+}
+
+fn subst(s: &str, root: &Path, steam_id: u64) -> String {
+    s.replace("${game_dir}", &root.to_string_lossy()).replace("${steam_id}", &steam_id.to_string())
+}
+
+/// Собирает аргументы Java: память, пользовательские аргументы, профиль, classpath, главный класс, аргументы игры.
+pub fn java_args(root: &Path, p: &Profile, s: &BuildSettings, steam_id: u64) -> Result<Vec<String>> {
+    let mut a = Vec::new();
+    let mem = if s.memory_mb == 0 { 4096 } else { s.memory_mb.clamp(512, 65536) };
+    a.push(format!("-Xmx{mem}M"));
+    a.extend(s.jvm_args.split_whitespace().map(str::to_string));
+    a.extend(p.jvm_args.iter().map(|x| subst(x, root, steam_id)));
+    let sep = if cfg!(windows) { ";" } else { ":" };
+    let mut cp = Vec::new();
+    for rel in &p.classpath {
+        cp.push(root.join(sync::safe_rel(rel)?).to_string_lossy().into_owned());
+    }
+    a.push("-cp".into());
+    a.push(cp.join(sep));
+    a.push(p.main_class.clone());
+    a.extend(p.game_args.iter().map(|x| subst(x, root, steam_id)));
+    Ok(a)
+}
+
+/// Выделяет мажорную версию Java из вывода `java -version`: `"25.0.1"` → 25, `"1.8.0_402"` → 8.
+pub fn parse_java_major(output: &str) -> Option<u32> {
+    let start = output.find('"')? + 1;
+    let ver = &output[start..start + output[start..].find('"')?];
+    let mut parts = ver.split(['.', '_', '-', '+']);
+    let first: u32 = parts.next()?.parse().ok()?;
+    if first == 1 { parts.next()?.parse().ok() } else { Some(first) }
+}
+
+fn java_major_of(java: &Path) -> Option<u32> {
+    let out = Command::new(java).arg("-version").stdin(Stdio::null()).output().ok()?;
+    parse_java_major(&String::from_utf8_lossy(&out.stderr)).or_else(|| parse_java_major(&String::from_utf8_lossy(&out.stdout)))
+}
+
+/// Ищет Java нужной версии: сначала собственная копия лаунчера, затем JAVA_HOME, PATH и типовые каталоги.
+pub fn find_java(major: u32, runtimes_dir: &Path) -> Option<PathBuf> {
+    let exe = if cfg!(windows) { "java.exe" } else { "java" };
+    let mut cands: Vec<PathBuf> = vec![runtimes_dir.join(major.to_string()).join("bin").join(exe)];
+    if let Ok(h) = std::env::var("JAVA_HOME") {
+        cands.push(Path::new(&h).join("bin").join(exe));
+    }
+    cands.push(PathBuf::from(exe));
+    let roots: &[&str] = if cfg!(windows) {
+        &["C:\\Program Files\\Java", "C:\\Program Files\\Eclipse Adoptium", "C:\\Program Files\\Microsoft", "C:\\Program Files\\Zulu", "C:\\Program Files\\BellSoft"]
+    } else {
+        &["/usr/lib/jvm", "/opt/java", "/opt"]
+    };
+    for r in roots {
+        if let Ok(rd) = std::fs::read_dir(r) {
+            for e in rd.flatten() {
+                cands.push(e.path().join("bin").join(exe));
+            }
+        }
+    }
+    cands.into_iter().find(|c| (c.is_absolute().then(|| c.is_file()).unwrap_or(true)) && java_major_of(c) == Some(major))
+}
+
+/// Запускает игру. Ключ и SteamID передаются только в окружении дочернего процесса.
+pub fn start(root: &Path, java: &Path, s: &BuildSettings, prepared: &Prepared) -> Result<Child> {
+    let profile = read_profile(root)?;
+    let args = java_args(root, &profile, s, prepared.steam_id)?;
+    Command::new(java)
+        .args(args)
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env(ENV_KEY, &prepared.key)
+        .env(ENV_STEAM_ID, prepared.steam_id.to_string())
+        .spawn()
+        .with_context(|| format!("не удалось запустить {}", java.display()))
+}
+
+/// Почему игра остановлена лаунчером.
+#[derive(Debug, PartialEq)]
+pub enum GuardOutcome {
+    /// Игра закрылась сама.
+    Exited(Option<i32>),
+    /// Файлы перестали совпадать с эталоном, игра остановлена.
+    Tampered(Vec<String>),
+    /// Лаунчер остановил игру по запросу.
+    Stopped,
+}
+
+/// Следит за работающей игрой: пока процесс жив, периодически сверяет файлы с эталоном.
+/// При расхождении убивает процесс. `interval` — пауза между сверками.
+pub fn guard(root: &Path, m: &Manifest, rules: &Rules, child: &mut Child, interval: Duration, stop: &AtomicBool) -> Result<GuardOutcome> {
+    let tick = Duration::from_millis(250);
+    let mut waited = Duration::ZERO;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(GuardOutcome::Exited(status.code()));
+        }
+        if stop.load(Ordering::Relaxed) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(GuardOutcome::Stopped);
+        }
+        std::thread::sleep(tick);
+        waited += tick;
+        if waited < interval {
+            continue;
+        }
+        waited = Duration::ZERO;
+        let p: Plan = sync::plan(root, m, rules, &mut |_| {})?;
+        if !p.is_clean() {
+            let _ = child.kill();
+            let _ = child.wait();
+            let mut bad: Vec<String> = p.download.iter().map(|f| f.path.clone()).collect();
+            bad.extend(p.delete);
+            return Ok(GuardOutcome::Tampered(bad));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sync::FileEntry;
+    use sha2::{Digest, Sha256};
+    use std::collections::HashMap;
+
+    struct MemSource(Manifest, HashMap<String, Vec<u8>>);
+    impl Source for MemSource {
+        fn manifest(&self) -> Result<Manifest> {
+            Ok(self.0.clone())
+        }
+        fn fetch(&self, path: &str, out: &mut dyn std::io::Write) -> Result<()> {
+            out.write_all(self.1.get(path).context("нет файла")?)?;
+            Ok(())
+        }
+    }
+
+    fn entry(path: &str, data: &[u8]) -> FileEntry {
+        let h: String = Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect();
+        FileEntry { path: path.into(), sha256: h, size: data.len() as u64 }
+    }
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("vrpg-game-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn source(rev: &str) -> MemSource {
+        let files = HashMap::from([("mods/a.jar".to_string(), b"aaa".to_vec()), ("launch.json".to_string(), b"{}".to_vec())]);
+        let m = Manifest {
+            version: 1,
+            build: "t".into(),
+            revision: rev.into(),
+            managed: vec!["mods".into()],
+            files: vec![entry("mods/a.jar", b"aaa"), entry("launch.json", b"{}")],
+        };
+        MemSource(m, files)
+    }
+
+    #[test]
+    fn java_version_parsing() {
+        assert_eq!(parse_java_major("openjdk version \"25.0.1\" 2026-01-20"), Some(25));
+        assert_eq!(parse_java_major("java version \"1.8.0_402\""), Some(8));
+        assert_eq!(parse_java_major("openjdk version \"21\" 2023-09-19"), Some(21));
+        assert_eq!(parse_java_major("ничего"), None);
+    }
+
+    #[test]
+    fn status_follows_revision() {
+        let root = tmp("status");
+        let src = source("r1");
+        assert_eq!(status(&root, &src.0), BuildStatus::NotInstalled);
+        let (_, rep) = update(&root, &src, &Rules::default(), &mut |_| {}).unwrap();
+        assert_eq!(rep, SyncReport { restored: 0, downloaded: 2, removed: 0 });
+        assert_eq!(status(&root, &src.0), BuildStatus::Ready);
+        assert_eq!(status(&root, &source("r2").0), BuildStatus::UpdateAvailable);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn update_repairs_tampered_and_extra_files() {
+        let root = tmp("repair");
+        let src = source("r1");
+        update(&root, &src, &Rules::default(), &mut |_| {}).unwrap();
+        std::fs::write(root.join("mods/a.jar"), b"hacked").unwrap();
+        std::fs::write(root.join("mods/cheat.jar"), b"x").unwrap();
+        let (_, rep) = update(&root, &src, &Rules::default(), &mut |_| {}).unwrap();
+        assert_eq!(rep, SyncReport { restored: 1, downloaded: 1, removed: 1 });
+        assert_eq!(std::fs::read(root.join("mods/a.jar")).unwrap(), b"aaa");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn java_args_substitute_and_order() {
+        let root = PathBuf::from("G");
+        let p = Profile {
+            java: 25,
+            main_class: "Main".into(),
+            classpath: vec!["libs/a.jar".into(), "libs/b.jar".into()],
+            jvm_args: vec!["-Dgame=${game_dir}".into()],
+            game_args: vec!["--steam".into(), "${steam_id}".into()],
+        };
+        let s = BuildSettings { memory_mb: 6000, jvm_args: "-XX:+UseG1GC -Dx=1".into(), ..Default::default() };
+        let a = java_args(&root, &p, &s, 7).unwrap();
+        assert_eq!(a[0], "-Xmx6000M");
+        assert_eq!(&a[1..3], ["-XX:+UseG1GC", "-Dx=1"]);
+        assert!(a.contains(&"-Dgame=G".to_string()));
+        let cp = a.iter().position(|x| x == "-cp").unwrap();
+        assert!(a[cp + 1].contains("a.jar") && a[cp + 1].contains("b.jar"));
+        assert_eq!(&a[cp + 2..], ["Main", "--steam", "7"]);
+        let bad = Profile { classpath: vec!["../x.jar".into()], ..p };
+        assert!(java_args(&root, &bad, &s, 7).is_err());
+    }
+
+    fn sleeper() -> Child {
+        if cfg!(windows) {
+            Command::new("ping").args(["-n", "30", "127.0.0.1"]).stdout(Stdio::null()).spawn().unwrap()
+        } else {
+            Command::new("sleep").arg("30").spawn().unwrap()
+        }
+    }
+
+    #[test]
+    fn guard_kills_game_when_files_change() {
+        let root = tmp("guard");
+        let src = source("r1");
+        let (m, _) = update(&root, &src, &Rules::default(), &mut |_| {}).unwrap();
+        let mut child = sleeper();
+        std::fs::write(root.join("mods/a.jar"), b"injected").unwrap();
+        let out = guard(&root, &m, &Rules::default(), &mut child, Duration::from_millis(300), &AtomicBool::new(false)).unwrap();
+        assert_eq!(out, GuardOutcome::Tampered(vec!["mods/a.jar".to_string()]));
+        assert!(child.try_wait().unwrap().is_some(), "игра должна быть остановлена");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn guard_can_be_stopped_and_leaves_no_process() {
+        let root = tmp("guard-stop");
+        let src = source("r1");
+        let (m, _) = update(&root, &src, &Rules::default(), &mut |_| {}).unwrap();
+        let mut child = sleeper();
+        let stop = AtomicBool::new(true);
+        let out = guard(&root, &m, &Rules::default(), &mut child, Duration::from_secs(60), &stop).unwrap();
+        assert_eq!(out, GuardOutcome::Stopped);
+        assert!(child.try_wait().unwrap().is_some());
+        let _ = std::fs::remove_dir_all(root);
+    }
+}

@@ -40,8 +40,27 @@ impl Default for UiSettings {
     }
 }
 
+/// Настройки одной сборки (общие для всех сборок значения лежат в `UiSettings`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct BuildSettings {
+    /// Каталог игры; пусто — каталог лаунчера по умолчанию.
+    #[serde(default)]
+    pub dir: String,
+    /// Память для Java в мегабайтах; 0 — выбрать автоматически.
+    #[serde(default)]
+    pub memory_mb: u32,
+    /// Дополнительные аргументы JVM одной строкой.
+    #[serde(default)]
+    pub jvm_args: String,
+    /// Запуск без пользовательских модов.
+    #[serde(default)]
+    pub safe_mode: bool,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Config {
+    #[serde(default)]
+    pub builds: std::collections::HashMap<String, BuildSettings>,
     /// Адрес панели, например `https://panel.example`. Переменная окружения `VRPG_PANEL_URL` его переопределяет.
     #[serde(default)]
     pub panel_url: String,
@@ -80,6 +99,14 @@ impl Config {
         std::fs::write(path, serde_json::to_string_pretty(self)?).with_context(|| format!("не удалось записать {}", path.display()))
     }
 
+    /// Каталог игры для сборки: заданный пользователем или каталог лаунчера по умолчанию.
+    pub fn build_dir(&self, slug: &str) -> Result<PathBuf> {
+        match self.builds.get(slug).map(|b| b.dir.trim()).filter(|d| !d.is_empty()) {
+            Some(d) => Ok(PathBuf::from(d)),
+            None => Ok(Self::dir()?.join("instances").join(slug)),
+        }
+    }
+
     /// Адрес панели с учётом переменной окружения; ошибка, если он нигде не задан.
     pub fn panel_url(&self) -> Result<String> {
         let from_env = std::env::var("VRPG_PANEL_URL").ok().filter(|s| !s.trim().is_empty());
@@ -113,6 +140,7 @@ mod tests {
             panel_url: "https://p.example".into(),
             launch: LaunchSettings { program: "game".into(), args: vec!["--a".into()] },
             ui: UiSettings { theme: "light".into(), accent: "#4fd1c5".into(), ..UiSettings::default() },
+            ..Default::default()
         };
         c.save_to(&path).unwrap();
         assert_eq!(Config::load_from(&path).unwrap(), c);

@@ -40,6 +40,27 @@ enum Cmd {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Создать manifest.json для каталога сборки (для мейнтейнера репозитория сборок)
+    Manifest {
+        /// Каталог со сборкой
+        dir: std::path::PathBuf,
+        /// Короткое имя сборки
+        #[arg(long, default_value = "")]
+        build: String,
+        /// Каталоги, где лишние файлы удаляются (повторяемый параметр)
+        #[arg(long)]
+        managed: Vec<String>,
+    },
+    /// Привести каталог к эталону из источника: проверка, удаление лишнего, докачка
+    Sync {
+        /// Адрес источника (каталог с manifest.json)
+        source: String,
+        /// Каталог игры
+        dir: std::path::PathBuf,
+        /// Маски файлов, которые игрок может менять (повторяемый параметр)
+        #[arg(long)]
+        editable: Vec<String>,
+    },
     /// Забыть токен на этом устройстве (на сайте устройство отзывается отдельно)
     Unlink,
 }
@@ -56,6 +77,25 @@ fn run() -> Result<()> {
         Cmd::Link { name, no_browser, timeout } => link(name, no_browser, timeout),
         Cmd::Status => status(),
         Cmd::Launch { extra, dry_run } => launch_cmd(&extra, dry_run),
+        Cmd::Manifest { dir, build, managed } => {
+            let m = vrpg_core::sync::generate_manifest(&dir, &build, &managed)?;
+            std::fs::write(dir.join("manifest.json"), serde_json::to_string_pretty(&m)?)?;
+            println!("manifest.json: {} файлов, ревизия {}", m.files.len(), m.revision);
+            Ok(())
+        }
+        Cmd::Sync { source, dir, editable } => {
+            let src = vrpg_core::sync::HttpSource::new(&source)?;
+            let rules = vrpg_core::api::Rules { editable, ..Default::default() };
+            let (m, rep) = vrpg_core::game::update(&dir, &src, &rules, &mut |p| {
+                if let vrpg_core::sync::Progress::Downloading { done_bytes, total_bytes, file } = p {
+                    if !file.is_empty() {
+                        println!("скачиваю {file} ({done_bytes}/{total_bytes})");
+                    }
+                }
+            })?;
+            println!("Готово: ревизия {}, скачано {}, восстановлено {}, удалено {}", m.revision, rep.downloaded, rep.restored, rep.removed);
+            Ok(())
+        }
         Cmd::Unlink => {
             OsTokenStore::new()?.clear()?;
             println!("Токен удалён из хранилища ОС. Отвяжите устройство и на сайте, в личном кабинете.");

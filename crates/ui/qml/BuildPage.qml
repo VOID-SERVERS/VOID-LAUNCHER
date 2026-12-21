@@ -1,0 +1,499 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Dialogs
+import org.voidservers.launcher
+
+// Профиль сборки: шапка с главной кнопкой и вкладки Обзор / Контент / Файлы / Настройки сборки / Журнал.
+Item {
+    id: root
+    property var build: null
+    property string lang: "ru"
+    property string tab: "overview"
+
+    readonly property string slug: build ? build.slug : ""
+    readonly property var statusMap: parse(Game.statuses)
+    readonly property var dirMap: parse(Game.dirs)
+    readonly property string status: statusMap[slug] || ""
+    readonly property bool mine: Game.activeSlug === slug
+    readonly property string phase: mine ? Game.phase : "idle"
+    readonly property bool busy: phase !== "idle" && phase !== "error"
+    readonly property string dir: dirMap[slug] || ""
+
+    function parse(s) { try { return s ? JSON.parse(s) : {} } catch (e) { return {} } }
+    function loaderName(l) { return ({ neoforge: "NeoForge", fabric: "Fabric", forge: "Forge", quilt: "Quilt", vanilla: "Vanilla" })[l] || l }
+    function text(obj) { return (obj && (obj[lang] || obj.ru)) || "" }
+    function request() { if (build) Game.check(JSON.stringify(build)) }
+    function play() { Game.play(JSON.stringify(build)) }
+
+    onBuildChanged: request()
+    Component.onCompleted: request()
+
+    function phaseTitle() {
+        switch (phase) {
+        case "checking": return qsTr("Проверка файлов")
+        case "removing": return qsTr("Удаление лишнего")
+        case "downloading": return qsTr("Докачка файлов")
+        case "launching": return qsTr("Запуск игры")
+        case "running": return qsTr("Игра запущена")
+        }
+        return ""
+    }
+
+    // ---------- шапка ----------
+    Item {
+        id: head
+        x: 28
+        y: 26
+        width: parent.width - 56
+        height: 84
+
+        Rectangle {
+            id: cover
+            width: 72
+            height: 72
+            radius: 16
+            anchors.verticalCenter: parent.verticalCenter
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0; color: Ui.accent }
+                GradientStop { position: 1; color: Ui.accent2 }
+            }
+        }
+        Column {
+            anchors.left: cover.right
+            anchors.leftMargin: 18
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 4
+            Text { text: root.build ? root.build.title : ""; color: Ui.text; font.pixelSize: 24; font.bold: true }
+            Text {
+                text: root.build ? [root.build.subtitle, root.build.mcVersion ? "Minecraft " + root.build.mcVersion : "", root.build.loader ? root.loaderName(root.build.loader) : ""].filter(function (x) { return x }).join("  ·  ") : ""
+                color: Ui.muted
+                font.pixelSize: 13
+            }
+        }
+
+        // Главная кнопка: одновременно показывается только одно состояние
+        Item {
+            id: action
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            width: 260
+            height: 56
+
+            AppButton {
+                visible: !root.busy
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                width: 170
+                height: 48
+                primary: true
+                enabled: root.status !== ""
+                text: root.status === "notinstalled" ? qsTr("Установить") : (root.status === "update" ? qsTr("Обновить") : (root.status === "ready" ? qsTr("Играть") : qsTr("Проверяем…")))
+                onClicked: root.status === "notinstalled" ? installDialog.openIt() : root.play()
+            }
+
+            Column {
+                visible: root.busy
+                anchors.fill: parent
+                spacing: 6
+                Item {
+                    width: parent.width
+                    height: 18
+                    Text { text: root.phaseTitle(); color: Ui.text; font.pixelSize: 13; font.bold: true; anchors.left: parent.left }
+                    Text {
+                        visible: Game.progress >= 0 && root.phase !== "running" && root.phase !== "launching"
+                        text: Math.round(Game.progress * 100) + "%"
+                        color: Ui.muted
+                        font.pixelSize: 12
+                        anchors.right: parent.right
+                    }
+                }
+                Rectangle {
+                    width: parent.width
+                    height: 6
+                    radius: 3
+                    color: Ui.line
+                    clip: true
+                    Rectangle {
+                        id: fill
+                        height: parent.height
+                        radius: 3
+                        width: Game.progress >= 0 ? parent.width * Game.progress : parent.width * 0.3
+                        color: Ui.accent
+                        Behavior on width { enabled: Game.progress >= 0; NumberAnimation { duration: 180 } }
+                        SequentialAnimation on x {
+                            running: Game.progress < 0 && root.busy
+                            loops: Animation.Infinite
+                            NumberAnimation { from: -fill.width; to: fill.parent.width; duration: 1100; easing.type: Easing.InOutQuad }
+                        }
+                    }
+                }
+                Item {
+                    width: parent.width
+                    height: 18
+                    Text {
+                        width: parent.width - (stopBtn.visible ? 64 : 0)
+                        text: Game.detail
+                        color: Ui.muted
+                        font.pixelSize: 11
+                        elide: Text.ElideMiddle
+                    }
+                    Text {
+                        id: stopBtn
+                        visible: root.phase === "running"
+                        text: qsTr("Остановить")
+                        color: "#ef5b6b"
+                        font.pixelSize: 12
+                        anchors.right: parent.right
+                        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: Game.stop() }
+                    }
+                }
+            }
+        }
+    }
+
+    // Сообщение об ошибке или итоге
+    Rectangle {
+        id: note
+        visible: root.mine && Game.message.length > 0
+        x: 28
+        anchors.top: head.bottom
+        anchors.topMargin: 6
+        width: parent.width - 56
+        height: noteText.implicitHeight + 22
+        radius: 10
+        readonly property bool bad: Game.phase === "error"
+        color: bad ? Qt.rgba(0.94, 0.36, 0.42, 0.12) : Qt.rgba(0.96, 0.69, 0.26, 0.12)
+        border.color: bad ? "#ef5b6b" : "#f5b042"
+        Text {
+            id: noteText
+            x: 14
+            anchors.verticalCenter: parent.verticalCenter
+            width: parent.width - 28
+            text: Game.message
+            color: Ui.text
+            font.pixelSize: 13
+            wrapMode: Text.WordWrap
+        }
+    }
+
+    // ---------- вкладки ----------
+    Row {
+        id: tabs
+        x: 28
+        anchors.top: note.visible ? note.bottom : head.bottom
+        anchors.topMargin: 14
+        spacing: 22
+        Repeater {
+            model: [
+                { key: "overview", name: qsTr("Обзор") },
+                { key: "content", name: qsTr("Контент") },
+                { key: "files", name: qsTr("Файлы") },
+                { key: "settings", name: qsTr("Настройки сборки") },
+                { key: "log", name: qsTr("Журнал") }
+            ]
+            delegate: Item {
+                required property var modelData
+                width: tabText.implicitWidth
+                height: 34
+                readonly property bool on: root.tab === modelData.key
+                Text {
+                    id: tabText
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: modelData.name
+                    color: parent.on ? Ui.text : Ui.muted
+                    font.pixelSize: 14
+                    font.bold: parent.on
+                    Behavior on color { ColorAnimation { duration: 140 } }
+                }
+                Rectangle {
+                    anchors.bottom: parent.bottom
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    height: 2
+                    radius: 1
+                    color: Ui.accent
+                    width: parent.on ? parent.width : 0
+                    Behavior on width { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+                }
+                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.tab = modelData.key }
+            }
+        }
+    }
+    Rectangle { x: 28; anchors.top: tabs.bottom; width: parent.width - 56; height: 1; color: Ui.line }
+
+    Item {
+        id: body
+        x: 28
+        anchors.top: tabs.bottom
+        anchors.topMargin: 16
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 20
+        width: parent.width - 56
+        clip: true
+
+        Loader {
+            anchors.fill: parent
+            sourceComponent: root.tab === "overview" ? overview : (root.tab === "content" ? contentTab : (root.tab === "files" ? filesTab : (root.tab === "settings" ? settingsTab : logTab)))
+            onLoaded: { item.opacity = 0; fadeIn.target = item; fadeIn.restart() }
+            NumberAnimation { id: fadeIn; property: "opacity"; to: 1; duration: 220 }
+        }
+    }
+
+    // ---------- Обзор ----------
+    Component {
+        id: overview
+        Column {
+            spacing: 14
+            Text {
+                width: body.width
+                text: root.build ? (root.text(root.build.description) || qsTr("Описание не добавлено")) : ""
+                color: Ui.text
+                font.pixelSize: 14
+                wrapMode: Text.WordWrap
+                lineHeight: 1.25
+            }
+            Rectangle {
+                width: body.width
+                height: facts.height + 28
+                radius: 12
+                color: Ui.panel
+                border.color: Ui.line
+                Grid {
+                    id: facts
+                    x: 18
+                    y: 14
+                    columns: 2
+                    columnSpacing: 40
+                    rowSpacing: 8
+                    Text { text: qsTr("Версия Minecraft"); color: Ui.muted; font.pixelSize: 13 }
+                    Text { text: root.build ? root.build.mcVersion : ""; color: Ui.text; font.pixelSize: 13 }
+                    Text { text: qsTr("Загрузчик"); color: Ui.muted; font.pixelSize: 13 }
+                    Text { text: root.build ? (root.loaderName(root.build.loader) + " " + (root.build.loaderVersion || "")) : ""; color: Ui.text; font.pixelSize: 13 }
+                    Text { text: qsTr("Java"); color: Ui.muted; font.pixelSize: 13 }
+                    Text { text: root.build ? root.build.java : ""; color: Ui.text; font.pixelSize: 13 }
+                }
+            }
+        }
+    }
+
+    Component {
+        id: contentTab
+        Text {
+            text: qsTr("Здесь будет установка модов, ресурспаков и шейдеров")
+            color: Ui.muted
+            font.pixelSize: 14
+        }
+    }
+
+    // ---------- Файлы ----------
+    Component {
+        id: filesTab
+        Column {
+            spacing: 12
+            Text { text: qsTr("Папка игры"); color: Ui.muted; font.pixelSize: 12 }
+            Rectangle {
+                width: body.width
+                height: 44
+                radius: 10
+                color: Ui.panel
+                border.color: Ui.line
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    x: 14
+                    width: parent.width - 28
+                    text: root.dir
+                    color: Ui.text
+                    font.pixelSize: 13
+                    elide: Text.ElideMiddle
+                }
+            }
+            Row {
+                spacing: 10
+                AppButton { text: qsTr("Открыть в проводнике"); onClicked: Game.openDir(root.slug) }
+                AppButton { text: qsTr("Изменить папку"); enabled: !root.busy; onClicked: folderDialog.open() }
+            }
+            Text {
+                width: body.width
+                text: qsTr("Файлы сборки приводятся к эталону при каждом запуске. Свои файлы разрешены только в тех местах, которые разрешила сборка.")
+                color: Ui.muted
+                font.pixelSize: 12
+                wrapMode: Text.WordWrap
+            }
+        }
+    }
+
+    // ---------- Настройки сборки ----------
+    Component {
+        id: settingsTab
+        Column {
+            id: sc
+            spacing: 14
+            property var s: JSON.parse(Game.buildSettings(root.slug))
+            function save() {
+                Game.saveBuildSettings(root.slug, JSON.stringify({
+                    memoryMb: parseInt(mem.text) || 0, jvmArgs: jvm.text, safeMode: safe.checked }))
+            }
+            Text { text: qsTr("Память Java, МБ (пусто — автоматически)"); color: Ui.muted; font.pixelSize: 12 }
+            TextField {
+                id: mem
+                width: 220
+                text: sc.s.memoryMb > 0 ? sc.s.memoryMb : ""
+                validator: IntValidator { bottom: 512; top: 65536 }
+                color: Ui.text
+                placeholderText: "4096"
+                onEditingFinished: sc.save()
+                background: Rectangle { radius: 10; color: Ui.panel; border.color: mem.activeFocus ? Ui.accent : Ui.line }
+            }
+            Text { text: qsTr("Дополнительные аргументы JVM"); color: Ui.muted; font.pixelSize: 12 }
+            TextField {
+                id: jvm
+                width: body.width
+                text: sc.s.jvmArgs
+                color: Ui.text
+                onEditingFinished: sc.save()
+                background: Rectangle { radius: 10; color: Ui.panel; border.color: jvm.activeFocus ? Ui.accent : Ui.line }
+            }
+            Row {
+                spacing: 12
+                Switch {
+                    id: safe
+                    width: 42
+                    height: 24
+                    checked: sc.s.safeMode
+                    onToggled: sc.save()
+                    indicator: Rectangle {
+                        implicitWidth: 42
+                        implicitHeight: 24
+                        radius: 12
+                        color: safe.checked ? Ui.accent : Ui.line
+                        Behavior on color { ColorAnimation { duration: 150 } }
+                        Rectangle {
+                            x: safe.checked ? parent.width - width - 3 : 3
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 18
+                            height: 18
+                            radius: 9
+                            color: "white"
+                            Behavior on x { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+                        }
+                    }
+                    contentItem: Item {}
+                }
+                Text { text: qsTr("Безопасный режим: запуск без своих модов"); color: Ui.text; font.pixelSize: 13; anchors.verticalCenter: parent.verticalCenter }
+            }
+        }
+    }
+
+    // ---------- Журнал ----------
+    Component {
+        id: logTab
+        Item {
+            Row {
+                id: logBar
+                spacing: 10
+                AppButton { text: qsTr("Очистить"); onClicked: Game.clearLog() }
+                AppButton { text: qsTr("Копировать"); onClicked: { logView.selectAll(); logView.copy(); logView.deselect() } }
+            }
+            Rectangle {
+                anchors.top: logBar.bottom
+                anchors.topMargin: 10
+                anchors.bottom: parent.bottom
+                width: parent.width
+                radius: 10
+                color: Ui.panel
+                border.color: Ui.line
+                Flickable {
+                    id: lf
+                    anchors.fill: parent
+                    anchors.margins: 10
+                    contentHeight: logView.height
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    ScrollBar.vertical: ScrollBar {
+                        policy: lf.contentHeight > lf.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+                        contentItem: Rectangle { implicitWidth: 6; radius: 3; color: Ui.muted; opacity: 0.4 }
+                        background: Item {}
+                    }
+                    TextEdit {
+                        id: logView
+                        width: lf.width - 12
+                        readOnly: true
+                        selectByMouse: true
+                        wrapMode: TextEdit.Wrap
+                        color: Ui.text
+                        font.family: "Consolas"
+                        font.pixelSize: 12
+                        text: Game.log.length > 0 ? Game.log : qsTr("Журнал появится после запуска игры")
+                        onTextChanged: if (lf.contentHeight > lf.height) lf.contentY = lf.contentHeight - lf.height
+                    }
+                }
+            }
+        }
+    }
+
+    FolderDialog {
+        id: folderDialog
+        title: qsTr("Папка игры")
+        onAccepted: {
+            var p = selectedFolder.toString().replace(/^file:\/\/\//, "")
+            Game.setDir(root.slug, p)
+            Game.check(JSON.stringify(root.build))
+        }
+    }
+
+    // ---------- Диалог установки с выбором папки ----------
+    Item {
+        id: installDialog
+        anchors.fill: parent
+        visible: opacity > 0
+        opacity: 0
+        Behavior on opacity { NumberAnimation { duration: 180 } }
+        function openIt() { opacity = 1 }
+        function closeIt() { opacity = 0 }
+
+        Rectangle { anchors.fill: parent; color: "#000000"; opacity: 0.5 * installDialog.opacity }
+        MouseArea { anchors.fill: parent; onClicked: installDialog.closeIt() }
+        Rectangle {
+            anchors.centerIn: parent
+            width: Math.min(520, parent.width - 60)
+            height: dlgCol.height + 44
+            radius: 14
+            color: Ui.panel
+            border.color: Ui.line
+            scale: 0.94 + 0.06 * installDialog.opacity
+            MouseArea { anchors.fill: parent }
+            Column {
+                id: dlgCol
+                x: 22
+                y: 22
+                width: parent.width - 44
+                spacing: 14
+                Text { text: qsTr("Установка: %1").arg(root.build ? root.build.title : ""); color: Ui.text; font.pixelSize: 18; font.bold: true }
+                Text { text: qsTr("Папка для игры"); color: Ui.muted; font.pixelSize: 12 }
+                Rectangle {
+                    width: parent.width
+                    height: 42
+                    radius: 10
+                    color: Ui.bg
+                    border.color: Ui.line
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        x: 12
+                        width: parent.width - 24
+                        text: root.dir
+                        color: Ui.text
+                        font.pixelSize: 13
+                        elide: Text.ElideMiddle
+                    }
+                }
+                Row {
+                    spacing: 10
+                    anchors.right: parent.right
+                    AppButton { text: qsTr("Выбрать папку"); onClicked: folderDialog.open() }
+                    AppButton { text: qsTr("Отмена"); onClicked: installDialog.closeIt() }
+                    AppButton { text: qsTr("Установить"); primary: true; onClicked: { installDialog.closeIt(); root.play() } }
+                }
+            }
+        }
+    }
+}
