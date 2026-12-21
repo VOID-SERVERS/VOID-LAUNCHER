@@ -23,7 +23,7 @@ pub mod qobject {
         #[qobject]
         #[qml_element]
         #[qml_singleton]
-        /// Этап: idle, checking, removing, downloading, launching, running, error.
+        /// Этап: idle, checking, removing, downloading, java, launching, running, error.
         #[qproperty(QString, phase)]
         /// Доля выполнения этапа от 0 до 1; отрицательное значение — неопределённый прогресс.
         #[qproperty(f64, progress)]
@@ -206,9 +206,9 @@ fn run_play(qt: &Qt, b: &Build, stop: &AtomicBool) -> anyhow::Result<()> {
     let steam_id = steam::active_steam_id()?;
     let prepared = launch::prepare(&client, &token, steam_id)?;
     let runtimes = Config::dir()?.join("runtimes");
-    let java = game::find_java(b.java_major, &runtimes)
-        .ok_or_else(|| anyhow::anyhow!("Не найдена Java {}. Установите её и повторите запуск", b.java_major))?;
-    let mut child = game::start(&root, &java, &settings, &prepared)?;
+    let java = vrpg_core::java::ensure_java(b.java_major, &runtimes, &mut |d, t| set_phase(qt, "java", frac(d, t), String::new()))
+        .map_err(|e| anyhow::anyhow!("Не удалось подготовить Java {}: {e:#}", b.java_major))?;
+    set_phase(qt, "launching", -1.0, String::new());    let mut child = game::start(&root, &java, &settings, &prepared)?;
     let mut pumps = Vec::new();
     if let Some(o) = child.stdout.take() {
         pumps.push(pump(qt.clone(), o, ""));

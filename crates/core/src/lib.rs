@@ -13,6 +13,7 @@ pub fn device_name() -> String {
 pub mod api;
 pub mod config;
 pub mod game;
+pub mod java;
 pub mod launch;
 pub mod modrinth;
 pub mod link;

@@ -34,6 +34,7 @@ Item {
         case "checking": return qsTr("Проверка файлов")
         case "removing": return qsTr("Удаление лишнего")
         case "downloading": return qsTr("Докачка файлов")
+        case "java": return qsTr("Установка Java")
         case "launching": return qsTr("Запуск игры")
         case "running": return qsTr("Игра запущена")
         }

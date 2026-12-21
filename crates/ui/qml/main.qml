@@ -1,6 +1,7 @@
 import QtQuick
 import org.voidservers.launcher
 import QtQuick.Controls
+import Qt.labs.platform as Platform
 
 ApplicationWindow {
     id: win
@@ -72,6 +73,7 @@ ApplicationWindow {
                 { id: 1, title: { ru: "Запуск Void Launcher" }, body: { ru: "Теперь играть можно через лаунчер: быстрый вход и автоматические обновления." }, publishedAt: "2026-12-10T10:00:00Z" }
             ])
         }
+        if (argValue("fakerun")) fakeRun.start()
         if (argValue("snapshot")) snapTimer.start()
     }
 
@@ -93,12 +95,85 @@ ApplicationWindow {
         function onSearchingChanged() { console.log("STATE searching=" + Content.searching) }
     }
 
-    onClosing: Ui.saveWindow(x, y, width, height, maximized)
+    // ----- поведение после запуска игры -----
+    property bool hiddenForGame: false
+    property bool trayWanted: false
+
+    function afterStart() {
+        if (Ui.afterLaunch === "window") {
+            logWin.show()
+            logWin.raise()
+            hiddenForGame = true
+            hide()
+        } else if (Ui.afterLaunch === "tray") {
+            trayWanted = true
+            hiddenForGame = true
+            hide()
+        }
+    }
+    function restore() {
+        hiddenForGame = false
+        trayWanted = false
+        show()
+        raise()
+        requestActivate()
+        logWin.close()
+    }
+
+    Connections {
+        target: Game
+        function onPhaseChanged() {
+            if (Game.phase === "running") win.afterStart()
+            else if (win.hiddenForGame && (Game.phase === "idle" || Game.phase === "error")) win.restore()
+        }
+    }
+
+    LogWindow {
+        id: logWin
+        onOpenLauncher: win.restore()
+        onClosing: function (close) { if (win.hiddenForGame) win.restore() }
+    }
+
+    Platform.SystemTrayIcon {
+        visible: win.trayWanted
+        icon.source: "qrc:/qt/qml/org/voidservers/launcher/assets/void-logo.svg"
+        tooltip: "Void Launcher"
+        onActivated: win.restore()
+        menu: Platform.Menu {
+            Platform.MenuItem { text: qsTr("Открыть лаунчер"); onTriggered: win.restore() }
+            Platform.MenuItem { text: qsTr("Остановить игру"); onTriggered: Game.stop() }
+        }
+    }
+
+    onClosing: function (close) {
+        // Пока игра запущена, лаунчер должен следить за файлами: закрытие окна только прячет его в трей
+        if (Game.phase === "running" && !hiddenForGame) {
+            close.accepted = false
+            trayWanted = true
+            hiddenForGame = true
+            hide()
+            return
+        }
+        Ui.saveWindow(x, y, width, height, maximized)
+    }
+
+    // Для проверки без запуска игры: имитирует запущенную игру с журналом
+    Timer {
+        id: fakeRun
+        interval: 500
+        onTriggered: {
+            Game.log = "[лаунчер] проверка файлов
+[лаунчер] запуск Java 25
+[Render thread/INFO] Setting user: Player
+[Render thread/INFO] Backend library: LWJGL version 3.3.6"
+            Game.phase = "running"
+        }
+    }
 
     Timer {
         id: snapTimer
         interval: 1500
-        onTriggered: frame.grabToImage(function (r) {
+        onTriggered: (win.argValue("snaptarget") === "log" ? logWin.contentItem : frame).grabToImage(function (r) {
             r.saveToFile(win.argValue("snapshot"))
             Qt.quit()
         })

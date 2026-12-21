@@ -14,6 +14,7 @@ fn main() {
         "qml/BuildPage.qml",
         "qml/ContentTab.qml",
         "qml/ContentDialog.qml",
+        "qml/LogWindow.qml",
     ]))
     .qrc_resources([
         "assets/void-logo.svg",
