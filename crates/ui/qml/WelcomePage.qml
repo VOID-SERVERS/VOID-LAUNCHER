@@ -51,7 +51,7 @@ Item {
             wrapMode: Text.WordWrap
             color: Ui.muted
             font.pixelSize: 13
-            text: "Откроется сайт Void Servers. Войдите через Steam и подтвердите привязку. Играть можно только через лаунчер, устройства можно отвязать в личном кабинете на сайте."
+            text: qsTr("Откроется сайт Void Servers. Войдите через Steam и подтвердите привязку. Играть можно только через лаунчер, устройства можно отвязать в личном кабинете на сайте.")
         }
 
         Rectangle {
@@ -69,7 +69,7 @@ Item {
                 GradientStop { position: 1; color: Ui.accent2 }
             }
             Behavior on scale { NumberAnimation { duration: 80 } }
-            Text { anchors.centerIn: parent; text: "Войти через Steam"; color: "white"; font.pixelSize: 15; font.bold: true }
+            Text { anchors.centerIn: parent; text: qsTr("Войти через Steam"); color: "white"; font.pixelSize: 15; font.bold: true }
             MouseArea {
                 id: area
                 anchors.fill: parent
@@ -94,7 +94,7 @@ Item {
                 spacing: 8
                 Row {
                     spacing: 10
-                    Text { text: "Ждём подтверждения на сайте…"; color: Ui.text; font.pixelSize: 13 }
+                    Text { text: qsTr("Ждём подтверждения на сайте…"); color: Ui.text; font.pixelSize: 13 }
                     Rectangle {
                         height: 20
                         width: left.width + 16
@@ -107,7 +107,7 @@ Item {
                 Row {
                     spacing: 16
                     Text {
-                        text: "Скопировать ссылку"
+                        text: qsTr("Скопировать ссылку")
                         color: Ui.accent
                         font.pixelSize: 12
                         font.underline: true
@@ -118,7 +118,7 @@ Item {
                         }
                     }
                     Text {
-                        text: "Отмена"
+                        text: qsTr("Отмена")
                         color: Ui.muted
                         font.pixelSize: 12
                         font.underline: true
@@ -137,7 +137,7 @@ Item {
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.WordWrap
             visible: Launcher.error.length > 0
-            text: Launcher.error
+            text: qsTr(Launcher.error)
             color: "#ef5b6b"
             font.pixelSize: 12
         }

@@ -23,6 +23,11 @@ Item {
     function parse(s) { try { return s ? JSON.parse(s) : {} } catch (e) { return {} } }
     function loaderName(l) { return ({ neoforge: "NeoForge", fabric: "Fabric", forge: "Forge", quilt: "Quilt", vanilla: "Vanilla" })[l] || l }
     function text(obj) { return (obj && (obj[lang] || obj.ru)) || "" }
+    function msg(m) {
+        var p = "Восстановлено файлов: "
+        if (m.indexOf(p) === 0) return qsTr("Восстановлено файлов: %1").arg(m.substring(p.length))
+        return qsTr(m)
+    }
     function request() { if (build) Game.check(JSON.stringify(build)) }
     function play() { Game.play(JSON.stringify(build)) }
 
@@ -172,7 +177,7 @@ Item {
             x: 14
             anchors.verticalCenter: parent.verticalCenter
             width: parent.width - 28
-            text: Game.message
+            text: root.msg(Game.message)
             color: Ui.text
             font.pixelSize: 13
             wrapMode: Text.WordWrap

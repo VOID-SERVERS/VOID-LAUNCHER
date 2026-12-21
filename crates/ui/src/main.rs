@@ -1,5 +1,6 @@
 mod palette;
 mod content_state;
+mod i18n;
 mod game_state;
 mod launcher_state;
 mod ui_state;
@@ -8,8 +9,12 @@ use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QUrl};
 
 fn main() {
     let mut app = QGuiApplication::new();
+    i18n::install();
+    i18n::set_language(&vrpg_core::config::Config::load().map(|c| c.ui.lang).unwrap_or_else(|_| "auto".into()));
     let mut engine = QQmlApplicationEngine::new();
     if let Some(engine) = engine.as_mut() {
+        // SAFETY: движок живёт до конца main, а указатель на него нужен только для retranslate()
+        unsafe { i18n::register_engine(&*engine as *const _ as *mut std::ffi::c_void) };
         engine.load(&QUrl::from("qrc:/qt/qml/org/voidservers/launcher/qml/main.qml"));
     }
     if let Some(app) = app.as_mut() {

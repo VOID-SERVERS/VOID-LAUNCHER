@@ -27,7 +27,7 @@ Item {
     }
     function closeIt() { if (!Content.installing) opacity = 0 }
     function doSearch() { Content.search(JSON.stringify(build), kind, query.text, 0) }
-    function sizeText(n) { return n > 1048576 ? (n / 1048576).toFixed(1) + " МБ" : Math.max(1, Math.round(n / 1024)) + " КБ" }
+    function sizeText(n) { return n > 1048576 ? (n / 1048576).toFixed(1) + " " + qsTr("МБ") : Math.max(1, Math.round(n / 1024)) + " " + qsTr("КБ") }
 
     Rectangle { anchors.fill: parent; color: "#000000"; opacity: 0.55 * root.opacity }
     MouseArea { anchors.fill: parent; onClicked: root.closeIt() }

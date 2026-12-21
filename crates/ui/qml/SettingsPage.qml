@@ -23,8 +23,8 @@ Flickable {
         width: root.width - 48
         spacing: 14
 
-        Text { text: "Настройки"; color: Ui.text; font.pixelSize: 22; font.bold: true }
-        Text { text: "Общие для всех сборок"; color: Ui.muted; font.pixelSize: 13 }
+        Text { text: qsTr("Настройки"); color: Ui.text; font.pixelSize: 22; font.bold: true }
+        Text { text: qsTr("Общие для всех сборок"); color: Ui.muted; font.pixelSize: 13 }
 
         Rectangle {
             width: parent.width
@@ -40,13 +40,13 @@ Flickable {
                 width: parent.width - 32
                 spacing: 12
 
-                Text { text: "Оформление"; color: Ui.text; font.pixelSize: 15; font.bold: true }
+                Text { text: qsTr("Оформление"); color: Ui.text; font.pixelSize: 15; font.bold: true }
 
-                Text { text: "Тема"; color: Ui.muted; font.pixelSize: 12 }
+                Text { text: qsTr("Тема"); color: Ui.muted; font.pixelSize: 12 }
                 Row {
                     spacing: 8
                     Repeater {
-                        model: [{ name: "Тёмная", dark: true }, { name: "Светлая", dark: false }]
+                        model: [{ name: qsTr("Тёмная"), dark: true }, { name: qsTr("Светлая"), dark: false }]
                         delegate: Rectangle {
                             required property var modelData
                             readonly property bool on: Ui.dark === modelData.dark
@@ -66,7 +66,7 @@ Flickable {
                     }
                 }
 
-                Text { text: "Акцентный цвет"; color: Ui.muted; font.pixelSize: 12 }
+                Text { text: qsTr("Акцентный цвет"); color: Ui.muted; font.pixelSize: 12 }
                 Row {
                     spacing: 10
                     Repeater {
@@ -94,7 +94,7 @@ Flickable {
 
                 Row {
                     spacing: 10
-                    Text { text: "Свой цвет"; color: Ui.muted; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
+                    Text { text: qsTr("Свой цвет"); color: Ui.muted; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
                     Rectangle {
                         width: 110
                         height: 30
@@ -125,7 +125,7 @@ Flickable {
                 }
 
                 Text {
-                    text: "Это единственные настройки внешнего вида."
+                    text: qsTr("Это единственные настройки внешнего вида.")
                     color: Ui.muted
                     font.pixelSize: 12
                 }

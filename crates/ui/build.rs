@@ -1,6 +1,7 @@
 use cxx_qt_build::{CxxQtBuilder, QResource, QResources, QmlModule};
 
 fn main() {
+    println!("cargo:rerun-if-changed=src/translator.cpp");
     let builder = CxxQtBuilder::new_qml_module(QmlModule::new("org.voidservers.launcher").qml_files([
         "qml/main.qml",
         "qml/Icon.qml",
@@ -33,6 +34,7 @@ fn main() {
             if cc.get_compiler().is_like_msvc() {
                 cc.flag("/utf-8");
             }
+            cc.file("src/translator.cpp");
         })
     };
 

@@ -15,7 +15,8 @@ ApplicationWindow {
     flags: Qt.Window | Qt.FramelessWindowHint
 
     property string page: "home"
-    readonly property string lang: Qt.locale().name.indexOf("ru") === 0 ? "ru" : "en"
+    readonly property string lang: Ui.lang === "auto" ? (Qt.locale().name.indexOf("ru") === 0 ? "ru" : "en") : Ui.lang
+    onLangChanged: Qt.uiLanguage = lang
     property var buildList: parseJson(Launcher.buildsJson)
     property var newsList: parseJson(Launcher.newsJson)
     function parseJson(s) {
@@ -60,6 +61,7 @@ ApplicationWindow {
         if (argValue("theme")) Ui.applyDark(argValue("theme") !== "light")
         if (argValue("accent")) Ui.applyAccent(argValue("accent"))
         if (argValue("collapse")) Ui.applyCollapsed(argValue("collapse") === "1")
+        if (argValue("lang")) Ui.applyPrefs(Ui.hideIncompatible, Ui.afterLaunch, argValue("lang"))
         if (argValue("startlink")) Launcher.startLink()
         if (argValue("fakedata")) {
             Launcher.buildsJson = JSON.stringify([

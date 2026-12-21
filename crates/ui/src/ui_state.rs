@@ -187,6 +187,7 @@ impl qobject::Ui {
         self.as_mut().set_hide_incompatible(hide_incompatible);
         self.as_mut().set_after_launch(QString::from(after.as_str()));
         self.as_mut().set_lang(QString::from(lang.as_str()));
+        crate::i18n::set_language(&lang);
         update_settings(|u| {
             u.hide_incompatible = hide_incompatible;
             u.after_launch = after;

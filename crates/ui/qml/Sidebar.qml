@@ -64,7 +64,7 @@ Rectangle {
         NavItem {
             width: parent.width
             icon: "qrc:/qt/qml/org/voidservers/launcher/assets/icons/home.svg"
-            label: "Главная"
+            label: qsTr("Главная")
             collapsed: root.collapsed
             active: root.page === "home"
             onClicked: root.navigate("home")
@@ -80,7 +80,7 @@ Rectangle {
                 anchors.left: parent.left
                 anchors.leftMargin: 8
                 anchors.verticalCenter: parent.verticalCenter
-                text: "СБОРКИ"
+                text: qsTr("СБОРКИ")
                 color: Ui.muted
                 font.pixelSize: 11
                 font.letterSpacing: 1
@@ -201,7 +201,7 @@ Rectangle {
         NavItem {
             width: parent.width
             icon: "qrc:/qt/qml/org/voidservers/launcher/assets/icons/gear.svg"
-            label: "Настройки"
+            label: qsTr("Настройки")
             collapsed: root.collapsed
             active: root.page === "settings"
             onClicked: root.navigate("settings")
