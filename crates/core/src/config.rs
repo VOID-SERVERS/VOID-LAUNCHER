@@ -13,6 +13,33 @@ pub struct LaunchSettings {
     pub args: Vec<String>,
 }
 
+/// Положение и размер окна (физические пиксели). Нулевая ширина значит «не сохранено».
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct WindowState {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    pub maximized: bool,
+}
+
+/// Оформление и состояние интерфейса: тема и акцентный цвет настраиваются, остальное запоминается само.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct UiSettings {
+    /// `dark` или `light`.
+    pub theme: String,
+    /// Акцентный цвет в виде `#rrggbb`.
+    pub accent: String,
+    pub window: WindowState,
+    pub sidebar_collapsed: bool,
+}
+
+impl Default for UiSettings {
+    fn default() -> Self {
+        Self { theme: "dark".into(), accent: "#7c5cff".into(), window: WindowState::default(), sidebar_collapsed: false }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Config {
     /// Адрес панели, например `https://panel.example`. Переменная окружения `VRPG_PANEL_URL` его переопределяет.
@@ -20,6 +47,8 @@ pub struct Config {
     pub panel_url: String,
     #[serde(default)]
     pub launch: LaunchSettings,
+    #[serde(default)]
+    pub ui: UiSettings,
 }
 
 impl Config {
@@ -80,9 +109,22 @@ mod tests {
         let c = Config {
             panel_url: "https://p.example".into(),
             launch: LaunchSettings { program: "game".into(), args: vec!["--a".into()] },
+            ui: UiSettings { theme: "light".into(), accent: "#4fd1c5".into(), ..UiSettings::default() },
         };
         c.save_to(&path).unwrap();
         assert_eq!(Config::load_from(&path).unwrap(), c);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn old_config_without_ui_section_still_loads() {
+        let dir = std::env::temp_dir().join(format!("vrpg-cfg4-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        std::fs::write(&path, r#"{"panel_url":"https://p.example"}"#).unwrap();
+        let c = Config::load_from(&path).unwrap();
+        assert_eq!(c.ui, UiSettings::default());
+        assert_eq!(c.ui.theme, "dark");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -1,4 +1,5 @@
-mod backend;
+mod palette;
+mod ui_state;
 
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QUrl};
 

@@ -1,0 +1,238 @@
+import QtQuick
+import org.voidservers.launcher
+
+// Боковое меню: свёртка, «Главная», список сборок с кнопкой обновления, «Настройки» и аккаунт внизу.
+Rectangle {
+    id: root
+    property string page: "home"
+    readonly property bool collapsed: Ui.sideCollapsed
+    signal navigate(string page)
+    signal refreshRequested
+
+    width: collapsed ? 64 : 230
+    color: Ui.panel
+    Behavior on width { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+
+    Rectangle {
+        anchors.right: parent.right
+        width: 1
+        height: parent.height
+        color: Ui.line
+    }
+
+    // Список сборок. Пока одна основная; остальные придут из панели вместе с менеджером сборок.
+    ListModel {
+        id: builds
+        ListElement { key: "void-vrpg"; title: "Void VRPG"; subtitle: "Void VanillaRPG" }
+    }
+
+    Column {
+        id: top
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.margins: 10
+        spacing: 4
+
+        Item {
+            width: parent.width
+            height: 26
+            Rectangle {
+                id: collapseBtn
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                width: 26
+                height: 26
+                radius: 7
+                color: collapseArea.containsMouse ? Ui.sel : "transparent"
+                Icon {
+                    anchors.centerIn: parent
+                    width: 16
+                    height: 16
+                    source: "qrc:/qt/qml/org/voidservers/launcher/assets/icons/chevron.svg"
+                    tint: Ui.muted
+                    rotation: root.collapsed ? 180 : 0
+                    Behavior on rotation { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+                }
+                MouseArea {
+                    id: collapseArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: Ui.applyCollapsed(!root.collapsed)
+                }
+            }
+        }
+
+        NavItem {
+            width: parent.width
+            icon: "qrc:/qt/qml/org/voidservers/launcher/assets/icons/home.svg"
+            label: "Главная"
+            collapsed: root.collapsed
+            active: root.page === "home"
+            onClicked: root.navigate("home")
+        }
+
+        Item {
+            width: parent.width
+            height: 30
+            opacity: root.collapsed ? 0 : 1
+            visible: opacity > 0
+            Behavior on opacity { NumberAnimation { duration: 150 } }
+            Text {
+                anchors.left: parent.left
+                anchors.leftMargin: 8
+                anchors.verticalCenter: parent.verticalCenter
+                text: "СБОРКИ"
+                color: Ui.muted
+                font.pixelSize: 11
+                font.letterSpacing: 1
+            }
+            Rectangle {
+                id: refreshBtn
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                width: 24
+                height: 24
+                radius: 7
+                color: refreshArea.containsMouse ? Ui.sel : "transparent"
+                Icon {
+                    id: refreshIcon
+                    anchors.centerIn: parent
+                    width: 15
+                    height: 15
+                    source: "qrc:/qt/qml/org/voidservers/launcher/assets/icons/refresh.svg"
+                    tint: refreshArea.containsMouse ? Ui.text : Ui.muted
+                    RotationAnimation on rotation {
+                        id: spin
+                        running: false
+                        from: 0
+                        to: 360
+                        duration: 500
+                        easing.type: Easing.OutCubic
+                    }
+                }
+                MouseArea {
+                    id: refreshArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        spin.restart()
+                        root.refreshRequested()
+                    }
+                }
+            }
+        }
+    }
+
+    ListView {
+        id: list
+        anchors.top: top.bottom
+        anchors.topMargin: 2
+        anchors.bottom: bottom.top
+        anchors.bottomMargin: 6
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.leftMargin: 10
+        anchors.rightMargin: 10
+        spacing: 3
+        clip: true
+        model: builds
+        boundsBehavior: Flickable.StopAtBounds
+        delegate: Rectangle {
+            required property string key
+            required property string title
+            required property string subtitle
+            width: list.width
+            height: 48
+            radius: 9
+            readonly property bool active: root.page === "build:" + key
+            color: active ? Ui.sel : (itemArea.containsMouse ? Ui.panel2 : "transparent")
+            Behavior on color { ColorAnimation { duration: 150 } }
+            Rectangle {
+                width: 3
+                height: parent.height - 16
+                radius: 2
+                anchors.verticalCenter: parent.verticalCenter
+                color: Ui.accent
+                opacity: parent.active ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: 150 } }
+            }
+            Rectangle {
+                id: cover
+                x: 22 - 17
+                anchors.verticalCenter: parent.verticalCenter
+                width: 34
+                height: 34
+                radius: 8
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0; color: Ui.accent }
+                    GradientStop { position: 1; color: Ui.accent2 }
+                }
+            }
+            Column {
+                anchors.left: cover.right
+                anchors.leftMargin: 10
+                anchors.verticalCenter: parent.verticalCenter
+                opacity: root.collapsed ? 0 : 1
+                visible: opacity > 0
+                Behavior on opacity { NumberAnimation { duration: 150 } }
+                Text { text: title; color: Ui.text; font.pixelSize: 14; font.bold: true }
+                Text { text: subtitle; color: Ui.muted; font.pixelSize: 11 }
+            }
+            MouseArea {
+                id: itemArea
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: root.navigate("build:" + key)
+            }
+        }
+    }
+
+    Column {
+        id: bottom
+        anchors.bottom: parent.bottom
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.margins: 10
+        spacing: 6
+
+        NavItem {
+            width: parent.width
+            icon: "qrc:/qt/qml/org/voidservers/launcher/assets/icons/gear.svg"
+            label: "Настройки"
+            collapsed: root.collapsed
+            active: root.page === "settings"
+            onClicked: root.navigate("settings")
+        }
+        Rectangle { width: parent.width; height: 1; color: Ui.line }
+        Item {
+            width: parent.width
+            height: 40
+            Rectangle {
+                id: avatar
+                x: 22 - 16
+                anchors.verticalCenter: parent.verticalCenter
+                width: 32
+                height: 32
+                radius: 16
+                color: Ui.panel2
+                border.color: Ui.line
+                Text { anchors.centerIn: parent; text: Ui.steamId.length > 0 ? "S" : "?"; color: Ui.muted; font.pixelSize: 13; font.bold: true }
+            }
+            Column {
+                anchors.left: avatar.right
+                anchors.leftMargin: 10
+                anchors.verticalCenter: parent.verticalCenter
+                opacity: root.collapsed ? 0 : 1
+                visible: opacity > 0
+                Behavior on opacity { NumberAnimation { duration: 150 } }
+                Text { text: Ui.steamId.length > 0 ? "Steam " + Ui.steamId.slice(-6) : "Steam не найден"; color: Ui.text; font.pixelSize: 12 }
+                Text { text: "аккаунт не привязан"; color: Ui.muted; font.pixelSize: 11 }
+            }
+        }
+    }
+}

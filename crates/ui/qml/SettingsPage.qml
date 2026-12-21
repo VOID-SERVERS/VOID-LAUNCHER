@@ -1,0 +1,137 @@
+import QtQuick
+import org.voidservers.launcher
+import QtQuick.Controls
+
+// Настройки. Внешний вид настраивается только так: тема и акцентный цвет.
+Flickable {
+    id: root
+    contentHeight: col.height + 48
+    clip: true
+    boundsBehavior: Flickable.StopAtBounds
+    ScrollBar.vertical: ScrollBar {
+        policy: root.contentHeight > root.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+        contentItem: Rectangle { implicitWidth: 6; radius: 3; color: Ui.accent; opacity: 0.55 }
+        background: Item {}
+    }
+
+    readonly property var swatches: ["#7c5cff", "#4fd1c5", "#3ecf8e", "#f5b042", "#ef5b6b", "#4a8fe0"]
+
+    Column {
+        id: col
+        x: 24
+        y: 22
+        width: root.width - 48
+        spacing: 14
+
+        Text { text: "Настройки"; color: Ui.text; font.pixelSize: 22; font.bold: true }
+        Text { text: "Общие для всех сборок"; color: Ui.muted; font.pixelSize: 13 }
+
+        Rectangle {
+            width: parent.width
+            height: card.height + 28
+            radius: 12
+            color: Ui.panel
+            border.color: Ui.line
+
+            Column {
+                id: card
+                x: 16
+                y: 14
+                width: parent.width - 32
+                spacing: 12
+
+                Text { text: "Оформление"; color: Ui.text; font.pixelSize: 15; font.bold: true }
+
+                Text { text: "Тема"; color: Ui.muted; font.pixelSize: 12 }
+                Row {
+                    spacing: 8
+                    Repeater {
+                        model: [{ name: "Тёмная", dark: true }, { name: "Светлая", dark: false }]
+                        delegate: Rectangle {
+                            required property var modelData
+                            readonly property bool on: Ui.dark === modelData.dark
+                            width: 96
+                            height: 32
+                            radius: 16
+                            color: on ? Ui.sel : "transparent"
+                            border.color: on ? Ui.accent : Ui.line
+                            Behavior on color { ColorAnimation { duration: 150 } }
+                            Text { anchors.centerIn: parent; text: modelData.name; color: parent.on ? Ui.text : Ui.muted; font.pixelSize: 13 }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: Ui.applyDark(modelData.dark)
+                            }
+                        }
+                    }
+                }
+
+                Text { text: "Акцентный цвет"; color: Ui.muted; font.pixelSize: 12 }
+                Row {
+                    spacing: 10
+                    Repeater {
+                        model: root.swatches
+                        delegate: Rectangle {
+                            required property string modelData
+                            width: 28
+                            height: 28
+                            radius: 14
+                            color: modelData
+                            border.width: 2
+                            border.color: Ui.accent.toString().toLowerCase() === modelData ? Ui.text : "transparent"
+                            scale: swArea.containsMouse ? 1.1 : 1
+                            Behavior on scale { NumberAnimation { duration: 120 } }
+                            MouseArea {
+                                id: swArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: { hex.text = modelData; Ui.applyAccent(modelData) }
+                            }
+                        }
+                    }
+                }
+
+                Row {
+                    spacing: 10
+                    Text { text: "Свой цвет"; color: Ui.muted; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
+                    Rectangle {
+                        width: 110
+                        height: 30
+                        radius: 8
+                        color: Ui.panel2
+                        border.color: hex.activeFocus ? Ui.accent : Ui.line
+                        TextInput {
+                            id: hex
+                            anchors.fill: parent
+                            anchors.leftMargin: 10
+                            verticalAlignment: TextInput.AlignVCenter
+                            color: Ui.text
+                            font.pixelSize: 13
+                            maximumLength: 7
+                            selectByMouse: true
+                            text: Ui.accent
+                            onAccepted: Ui.applyAccent(text)
+                            onEditingFinished: Ui.applyAccent(text)
+                        }
+                    }
+                    Rectangle {
+                        width: 30
+                        height: 30
+                        radius: 8
+                        color: Ui.accent
+                        border.color: Ui.line
+                    }
+                }
+
+                Text {
+                    text: "Это единственные настройки внешнего вида."
+                    color: Ui.muted
+                    font.pixelSize: 12
+                }
+            }
+        }
+
+        Text { text: "Void Launcher " + Ui.version; color: Ui.muted; font.pixelSize: 12 }
+    }
+}

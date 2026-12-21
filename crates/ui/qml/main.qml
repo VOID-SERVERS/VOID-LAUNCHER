@@ -1,6 +1,6 @@
 import QtQuick
-import QtQuick.Controls
 import org.voidservers.launcher
+import QtQuick.Controls
 
 ApplicationWindow {
     id: win
@@ -10,14 +10,142 @@ ApplicationWindow {
     minimumHeight: 580
     visible: true
     title: "Void Launcher"
-    color: "#0e0f14"
+    color: "transparent"
+    flags: Qt.Window | Qt.FramelessWindowHint
 
-    Backend { id: backend }
+    property string page: "home"
+    readonly property bool maximized: visibility === Window.Maximized
+    readonly property int edge: 6
 
-    Column {
-        anchors.centerIn: parent
-        spacing: 8
-        Text { text: "Void Launcher " + backend.version; color: "#e8eaf3"; font.pixelSize: 22; anchors.horizontalCenter: parent.horizontalCenter }
-        Text { text: backend.steamId ? "Steam: " + backend.steamId : "Steam не найден"; color: "#8b90a8"; anchors.horizontalCenter: parent.horizontalCenter }
+    // Для проверки внешнего вида без участия человека: --snapshot=файл.png [--page=settings]
+    function argValue(name) {
+        var a = Qt.application.arguments
+        for (var i = 0; i < a.length; i++) {
+            if (a[i].indexOf("--" + name + "=") === 0) return a[i].substring(name.length + 3)
+        }
+        return ""
+    }
+
+    function restoreGeometry() {
+        if (Ui.winW >= minimumWidth && Ui.winH >= minimumHeight) {
+            width = Ui.winW
+            height = Ui.winH
+            // позицию применяем только если окно хотя бы частично попадает на один из экранов
+            var screens = Qt.application.screens
+            for (var i = 0; i < screens.length; i++) {
+                var g = { x: screens[i].virtualX, y: screens[i].virtualY, width: screens[i].width, height: screens[i].height }
+                if (Ui.winX + 100 > g.x && Ui.winX + 100 < g.x + g.width && Ui.winY + 20 > g.y && Ui.winY + 20 < g.y + g.height) {
+                    x = Ui.winX
+                    y = Ui.winY
+                    break
+                }
+            }
+        }
+        if (Ui.winMax) visibility = Window.Maximized
+    }
+
+    Component.onCompleted: {
+        restoreGeometry()
+        var p = argValue("page")
+        if (p) page = p
+        if (argValue("theme")) Ui.applyDark(argValue("theme") !== "light")
+        if (argValue("accent")) Ui.applyAccent(argValue("accent"))
+        if (argValue("collapse")) Ui.applyCollapsed(argValue("collapse") === "1")
+        if (argValue("snapshot")) snapTimer.start()
+    }
+
+    onClosing: Ui.saveWindow(x, y, width, height, maximized)
+
+    Timer {
+        id: snapTimer
+        interval: 1500
+        onTriggered: frame.grabToImage(function (r) {
+            r.saveToFile(win.argValue("snapshot"))
+            Qt.quit()
+        })
+    }
+
+    Rectangle {
+        id: frame
+        anchors.fill: parent
+        anchors.margins: win.maximized ? 0 : 1
+        radius: win.maximized ? 0 : 12
+        color: Ui.bg
+        border.color: Ui.line
+        border.width: win.maximized ? 0 : 1
+        clip: true
+        Behavior on color { ColorAnimation { duration: 200 } }
+
+        TitleBar {
+            id: titleBar
+            win: win
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+        }
+
+        Row {
+            anchors.top: titleBar.bottom
+            anchors.bottom: parent.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+
+            Sidebar {
+                id: sidebar
+                height: parent.height
+                page: win.page
+                onNavigate: function (p) { win.page = p }
+                onRefreshRequested: console.log("обновление списка сборок: пока заглушка")
+            }
+
+            Item {
+                width: parent.width - sidebar.width
+                height: parent.height
+                clip: true
+
+                Loader {
+                    anchors.fill: parent
+                    sourceComponent: win.page === "settings" ? settingsPage : (win.page === "home" ? homePage : buildStub)
+                }
+                Component { id: homePage; HomePage {} }
+                Component { id: settingsPage; SettingsPage {} }
+                Component {
+                    id: buildStub
+                    Item {
+                        Text {
+                            anchors.centerIn: parent
+                            text: "Профиль сборки появится на следующем этапе"
+                            color: Ui.muted
+                            font.pixelSize: 14
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Края для изменения размера безрамочного окна
+    Repeater {
+        model: [
+            { e: Qt.LeftEdge, l: true, t: false, r: false, b: false, c: Qt.SizeHorCursor },
+            { e: Qt.RightEdge, l: false, t: false, r: true, b: false, c: Qt.SizeHorCursor },
+            { e: Qt.TopEdge, l: false, t: true, r: false, b: false, c: Qt.SizeVerCursor },
+            { e: Qt.BottomEdge, l: false, t: false, r: false, b: true, c: Qt.SizeVerCursor },
+            { e: Qt.LeftEdge | Qt.TopEdge, l: true, t: true, r: false, b: false, c: Qt.SizeFDiagCursor },
+            { e: Qt.RightEdge | Qt.BottomEdge, l: false, t: false, r: true, b: true, c: Qt.SizeFDiagCursor },
+            { e: Qt.RightEdge | Qt.TopEdge, l: false, t: true, r: true, b: false, c: Qt.SizeBDiagCursor },
+            { e: Qt.LeftEdge | Qt.BottomEdge, l: true, t: false, r: false, b: true, c: Qt.SizeBDiagCursor }
+        ]
+        delegate: MouseArea {
+            required property var modelData
+            enabled: !win.maximized
+            hoverEnabled: true
+            cursorShape: modelData.c
+            x: modelData.l ? 0 : (modelData.r ? win.width - win.edge : win.edge * (modelData.t || modelData.b ? 1 : 0))
+            y: modelData.t ? 0 : (modelData.b ? win.height - win.edge : win.edge * (modelData.l || modelData.r ? 1 : 0))
+            width: (modelData.l || modelData.r) ? win.edge : win.width - win.edge * 2
+            height: (modelData.t || modelData.b) ? win.edge : win.height - win.edge * 2
+            onPressed: win.startSystemResize(modelData.e)
+        }
     }
 }
