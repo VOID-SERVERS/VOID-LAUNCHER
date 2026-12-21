@@ -20,3 +20,4 @@ pub mod link;
 pub mod steam;
 pub mod store;
 pub mod sync;
+pub mod update;

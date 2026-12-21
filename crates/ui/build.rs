@@ -1,6 +1,10 @@
 use cxx_qt_build::{CxxQtBuilder, QResource, QResources, QmlModule};
 
 fn main() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        // Значок и сведения о версии в exe
+        embed_resource::compile("../../packaging/windows/app.rc", embed_resource::NONE).manifest_optional().unwrap();
+    }
     println!("cargo:rerun-if-changed=src/translator.cpp");
     let builder = CxxQtBuilder::new_qml_module(QmlModule::new("org.voidservers.launcher").qml_files([
         "qml/main.qml",

@@ -102,5 +102,9 @@
   "Устройство не привязано": "This device is not linked",
   "Новая версия лаунчера готова": "A new launcher version is ready",
   "Перезапустить": "Restart",
-  "Позже": "Later"
+  "Позже": "Later",
+  "Перед началом": "Before you start",
+  "Принять": "Accept",
+  "Выйти": "Quit",
+  "Лаунчер передаёт на серверы Void Servers данные, нужные для игры: идентификатор Steam, сведения об устройстве и список установленных модов. Данные хранятся 12 месяцев и используются только для работы сервера и защиты от нечестной игры. Подробности — в политике конфиденциальности на сайте.": "The launcher sends Void Servers the data needed to play: your Steam ID, device information and the list of installed mods. Data is kept for 12 months and used only to run the server and prevent cheating. See the privacy policy on the website for details."
 }

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Void Launcher
+Comment=Launcher for Void Servers
+Exec=void-launcher
+Icon=void-launcher
+Terminal=false
+Categories=Game;
+StartupWMClass=void-launcher

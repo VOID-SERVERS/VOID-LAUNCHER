@@ -19,6 +19,8 @@ tar = "0.4"
 flate2 = "1"
 image = { version = "0.25", default-features = false, features = ["webp", "png"] }
 url = "2"
+ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
+hex = "0.4"
 
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }

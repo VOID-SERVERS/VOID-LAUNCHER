@@ -1,0 +1,24 @@
+# Maintainer: Void Servers <contact@encdev.uk>
+pkgname=void-launcher
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Void Launcher - game launcher for Void Servers"
+arch=('x86_64')
+license=('custom')
+depends=('qt6-base' 'qt6-declarative')
+makedepends=('rust' 'cargo')
+
+build() {
+  cd "$startdir/../.."
+  QMAKE=/usr/bin/qmake6 cargo build --release -p vrpg-ui -p vrpg-cli
+}
+
+package() {
+  cd "$startdir/../.."
+  install -Dm755 target/release/void-launcher "$pkgdir/usr/bin/void-launcher"
+  install -Dm755 target/release/vrpg "$pkgdir/usr/bin/vrpg"
+  install -Dm644 packaging/linux/void-launcher.desktop "$pkgdir/usr/share/applications/void-launcher.desktop"
+  for s in 16 32 48 64 128 256 512; do
+    install -Dm644 "packaging/linux/icons/void-launcher-$s.png" "$pkgdir/usr/share/icons/hicolor/${s}x${s}/apps/void-launcher.png"
+  done
+}

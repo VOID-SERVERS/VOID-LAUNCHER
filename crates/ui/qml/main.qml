@@ -253,6 +253,44 @@ ApplicationWindow {
         }
     }
 
+    // Согласие с политикой конфиденциальности при первом запуске
+    Rectangle {
+        parent: frame
+        z: 100
+        visible: !Ui.privacyAccepted || win.argValue("consent") !== ""
+        anchors.fill: parent
+        anchors.topMargin: titleBar.height
+        color: Qt.rgba(0, 0, 0, 0.72)
+        MouseArea { anchors.fill: parent; hoverEnabled: true }
+        Rectangle {
+            anchors.centerIn: parent
+            width: Math.min(parent.width - 48, 500)
+            height: col.implicitHeight + 48
+            radius: 14
+            color: Ui.panel
+            border.color: Ui.line
+            Column {
+                id: col
+                anchors.fill: parent
+                anchors.margins: 24
+                spacing: 14
+                Text { text: qsTr("Перед началом"); color: Ui.text; font.pixelSize: 20; font.bold: true }
+                Text {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    color: Ui.muted
+                    font.pixelSize: 13
+                    text: qsTr("Лаунчер передаёт на серверы Void Servers данные, нужные для игры: идентификатор Steam, сведения об устройстве и список установленных модов. Данные хранятся 12 месяцев и используются только для работы сервера и защиты от нечестной игры. Подробности — в политике конфиденциальности на сайте.")
+                }
+                Row {
+                    spacing: 10
+                    AppButton { text: qsTr("Принять"); primary: true; onClicked: Ui.acceptPrivacy() }
+                    AppButton { text: qsTr("Выйти"); onClicked: Qt.quit() }
+                }
+            }
+        }
+    }
+
     // Края для изменения размера безрамочного окна
     Repeater {
         model: [

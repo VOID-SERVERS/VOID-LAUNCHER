@@ -20,4 +20,5 @@ vrpg-core = { path = "../core" }
 webbrowser = "1"
 
 [build-dependencies]
+embed-resource = "3"
 cxx-qt-build = "0.10.0"

@@ -34,6 +34,7 @@ pub mod qobject {
         #[qproperty(bool, hide_incompatible, cxx_name = "hideIncompatible")]
         #[qproperty(QString, after_launch, cxx_name = "afterLaunch")]
         #[qproperty(QString, lang)]
+        #[qproperty(bool, privacy_accepted, cxx_name = "privacyAccepted")]
         #[qproperty(QString, version)]
         #[qproperty(QString, steam_id, cxx_name = "steamId")]
         type Ui = super::UiRust;
@@ -53,6 +54,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "applyPrefs"]
         fn apply_prefs(self: Pin<&mut Ui>, hide_incompatible: bool, after_launch: &QString, lang: &QString);
+
+        #[qinvokable]
+        #[cxx_name = "acceptPrivacy"]
+        fn accept_privacy(self: Pin<&mut Ui>);
 
         #[qinvokable]
         #[cxx_name = "applyCollapsed"]
@@ -87,6 +92,7 @@ pub struct UiRust {
     hide_incompatible: bool,
     after_launch: QString,
     lang: QString,
+    privacy_accepted: bool,
     version: QString,
     steam_id: QString,
 }
@@ -115,6 +121,7 @@ impl Default for UiRust {
             hide_incompatible: false,
             after_launch: QString::from("window"),
             lang: QString::from("auto"),
+            privacy_accepted: true,
             version: QString::from(env!("CARGO_PKG_VERSION")),
             steam_id: q(),
         }
@@ -195,6 +202,11 @@ impl qobject::Ui {
         });
     }
 
+    pub fn accept_privacy(mut self: Pin<&mut Self>) {
+        self.as_mut().set_privacy_accepted(true);
+        update_settings(|u| u.privacy_accepted = true);
+    }
+
     pub fn apply_collapsed(mut self: Pin<&mut Self>, collapsed: bool) {
         self.as_mut().set_side_collapsed(collapsed);
         update_settings(|u| u.sidebar_collapsed = collapsed);
@@ -216,6 +228,7 @@ impl Initialize for qobject::Ui {
         self.as_mut().set_hide_incompatible(cfg.ui.hide_incompatible);
         self.as_mut().set_after_launch(QString::from(cfg.ui.after_launch.as_str()));
         self.as_mut().set_lang(QString::from(cfg.ui.lang.as_str()));
+        self.as_mut().set_privacy_accepted(cfg.ui.privacy_accepted);
         let id = vrpg_core::steam::active_steam_id().map(|v| v.to_string()).unwrap_or_default();
         self.as_mut().set_steam_id(QString::from(id.as_str()));
     }
