@@ -7,6 +7,12 @@
 :root{--bg:#0e0f14;--panel:#161823;--panel2:#1d2030;--line:#2a2e44;--text:#e8eaf3;--mut:#8b90a8;--acc:#7c5cff;--acc2:color-mix(in oklab,var(--acc) 70%,#5b8cff);--accl:color-mix(in oklab,var(--acc) 55%,#4fd1c5);--sel:color-mix(in srgb,var(--acc) 22%,var(--panel));--ok:#3ecf8e;--warn:#f5b042;--bad:#ef5b6b}
 [data-theme=light]{--bg:#f3f4fa;--panel:#ffffff;--panel2:#eceef7;--line:#d9dcea;--text:#1b1d2a;--mut:#6a6f88;--sel:color-mix(in srgb,var(--acc) 14%,#fff)}
 [data-theme=light] .wh{filter:brightness(0)}[data-theme=light] .hero .wh,[data-theme=light] .ico-app .wh{filter:brightness(0) invert(1)}
+*{scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--acc) 55%,var(--panel2)) transparent}
+*::-webkit-scrollbar{width:10px;height:10px}
+*::-webkit-scrollbar-track{background:transparent}
+*::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--acc) 45%,var(--panel2));border-radius:8px;border:2px solid transparent;background-clip:content-box}
+*::-webkit-scrollbar-thumb:hover{background:var(--acc);background-clip:content-box}
+*::-webkit-scrollbar-corner{background:transparent}
 *{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,Segoe UI,sans-serif;background:#06050a;color:#e8eaf3}.win{color:var(--text)}
 .lg{background:url(__LOGO__) center/contain no-repeat}
 .wh{filter:brightness(0) invert(1)}
