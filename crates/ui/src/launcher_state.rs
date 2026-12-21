@@ -103,7 +103,7 @@ fn user_message(e: &anyhow::Error) -> String {
     if let Some(pe) = e.downcast_ref::<PanelError>() {
         return pe.message.clone();
     }
-    format!("{e:#}")
+    vrpg_core::friendly::message(e)
 }
 
 /// Полный путь привязки в фоновом потоке: страница на сайте, ожидание кода, обмен, сохранение токена.

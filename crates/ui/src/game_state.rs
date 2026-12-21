@@ -107,7 +107,7 @@ fn parse_build(json: &QString) -> Option<Build> {
 fn user_message(e: &anyhow::Error) -> String {
     match e.downcast_ref::<PanelError>() {
         Some(p) => p.message.clone(),
-        None => format!("{e:#}"),
+        None => vrpg_core::friendly::message(e),
     }
 }
 

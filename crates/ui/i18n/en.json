@@ -106,5 +106,10 @@
   "Перед началом": "Before you start",
   "Принять": "Accept",
   "Выйти": "Quit",
-  "Лаунчер передаёт на серверы Void Servers данные, нужные для игры: идентификатор Steam, сведения об устройстве и список установленных модов. Данные хранятся 12 месяцев и используются только для работы сервера и защиты от нечестной игры. Подробности — в политике конфиденциальности на сайте.": "The launcher sends Void Servers the data needed to play: your Steam ID, device information and the list of installed mods. Data is kept for 12 months and used only to run the server and prevent cheating. See the privacy policy on the website for details."
+  "Лаунчер передаёт на серверы Void Servers данные, нужные для игры: идентификатор Steam, сведения об устройстве и список установленных модов. Данные хранятся 12 месяцев и используются только для работы сервера и защиты от нечестной игры. Подробности — в политике конфиденциальности на сайте.": "The launcher sends Void Servers the data needed to play: your Steam ID, device information and the list of installed mods. Data is kept for 12 months and used only to run the server and prevent cheating. See the privacy policy on the website for details.",
+  "Сервер не ответил вовремя. Проверьте интернет и повторите": "The server did not respond in time. Check your internet connection and try again",
+  "Нет связи с сервером. Проверьте интернет и повторите": "Cannot reach the server. Check your internet connection and try again",
+  "Не удалось записать файлы: у лаунчера нет прав на эту папку. Выберите другую папку для игры": "Could not write files: the launcher has no permission for this folder. Choose another game folder",
+  "На диске не хватает места. Освободите место и повторите": "Not enough disk space. Free up space and try again",
+  "Файл занят другой программой. Закройте игру и повторите": "A file is in use by another program. Close the game and try again"
 }
