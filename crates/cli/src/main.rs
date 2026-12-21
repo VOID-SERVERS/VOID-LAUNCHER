@@ -75,6 +75,16 @@ enum Cmd {
         #[arg(long, default_value = "mod")]
         kind: String,
     },
+    /// Полный путь запуска сборки: проверка, докачка, запуск Java и постпроверка (как кнопка «Играть»)
+    Play {
+        /// Адрес источника (каталог с manifest.json)
+        source: String,
+        /// Каталог игры
+        dir: std::path::PathBuf,
+        /// Секунды между проверками файлов во время игры
+        #[arg(long, default_value_t = 20)]
+        guard_interval: u64,
+    },
     /// Забыть токен на этом устройстве (на сайте устройство отзывается отдельно)
     Unlink,
 }
@@ -110,6 +120,7 @@ fn run() -> Result<()> {
             println!("Готово: ревизия {}, скачано {}, восстановлено {}, удалено {}", m.revision, rep.downloaded, rep.restored, rep.removed);
             Ok(())
         }
+        Cmd::Play { source, dir, guard_interval } => play(&source, &dir, guard_interval),
         Cmd::Content { project, dir, mc, loader, kind } => {
             use vrpg_core::modrinth::{self, Kind, Modrinth};
             let kind = Kind::parse(&kind).context("kind: mod, resourcepack или shader")?;
@@ -195,6 +206,44 @@ fn launch_cmd(extra: &[String], dry_run: bool) -> Result<()> {
     println!("Игра запущена (процесс {}). Ожидаю завершения…", child.id());
     let status = child.wait()?;
     println!("Игра завершилась: {status}");
+    Ok(())
+}
+
+fn play(source: &str, dir: &std::path::Path, guard_interval: u64) -> Result<()> {
+    use vrpg_core::game::{self, GuardOutcome};
+    use std::sync::atomic::AtomicBool;
+    let cfg = Config::load()?;
+    let token = OsTokenStore::new()?.load()?.context("устройство не привязано: выполните `vrpg link`")?;
+    let client = PanelClient::new(&cfg.panel_url()?)?;
+    let src = vrpg_core::sync::HttpSource::new(source)?;
+    let rules = vrpg_core::modrinth::with_user_areas(vrpg_core::api::Rules::default());
+    let (manifest, rep) = game::update(dir, &src, &rules, &mut |_| {})?;
+    println!("Файлы: скачано {}, восстановлено {}, удалено {}", rep.downloaded, rep.restored, rep.removed);
+    let profile = game::read_profile(dir)?;
+    // Java ищем только среди уже установленных: этот путь ничего не скачивает
+    let runtimes = Config::dir()?.join("runtimes");
+    let java = game::find_java(profile.java, &runtimes).with_context(|| format!("Java {} не найдена", profile.java))?;
+    let prepared = launch::prepare(&client, &token, steam::active_steam_id()?)?;
+    let settings = cfg.builds.get("cli").cloned().unwrap_or_default();
+    let mut child = game::start(dir, &java, &settings, &prepared)?;
+    println!("Игра запущена (процесс {})", child.id());
+    let stdout = child.stdout.take();
+    let pump = stdout.map(|o| std::thread::spawn(move || {
+        use std::io::BufRead;
+        for l in std::io::BufReader::new(o).lines().map_while(Result::ok) {
+            println!("[игра] {l}");
+        }
+    }));
+    let stop = AtomicBool::new(false);
+    let outcome = game::guard(dir, &manifest, &rules, &mut child, Duration::from_secs(guard_interval), &stop)?;
+    if let Some(p) = pump {
+        let _ = p.join();
+    }
+    match outcome {
+        GuardOutcome::Exited(code) => println!("Игра закрылась, код {code:?}"),
+        GuardOutcome::Tampered(files) => anyhow::bail!("Файлы игры были изменены: {}. Игра остановлена", files.join(", ")),
+        GuardOutcome::Stopped => println!("Остановлено"),
+    }
     Ok(())
 }
 

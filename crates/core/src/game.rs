@@ -169,6 +169,16 @@ pub fn start(root: &Path, java: &Path, s: &BuildSettings, prepared: &Prepared) -
         .with_context(|| format!("не удалось запустить {}", java.display()))
 }
 
+/// Останавливает игру вместе с дочерними процессами. На Windows `java.exe` из PATH часто лишь заглушка,
+/// которая запускает настоящую JVM отдельным процессом: простой `kill` оставил бы игру работать.
+fn kill_tree(child: &mut Child) {
+    #[cfg(windows)]
+    {
+        let _ = Command::new("taskkill").args(["/PID", &child.id().to_string(), "/T", "/F"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    }
+    let _ = child.kill();
+}
+
 /// Почему игра остановлена лаунчером.
 #[derive(Debug, PartialEq)]
 pub enum GuardOutcome {
@@ -190,7 +200,7 @@ pub fn guard(root: &Path, m: &Manifest, rules: &Rules, child: &mut Child, interv
             return Ok(GuardOutcome::Exited(status.code()));
         }
         if stop.load(Ordering::Relaxed) {
-            let _ = child.kill();
+            kill_tree(child);
             let _ = child.wait();
             return Ok(GuardOutcome::Stopped);
         }
@@ -202,7 +212,7 @@ pub fn guard(root: &Path, m: &Manifest, rules: &Rules, child: &mut Child, interv
         waited = Duration::ZERO;
         let p: Plan = sync::plan(root, m, rules, &mut |_| {})?;
         if !p.is_clean() {
-            let _ = child.kill();
+            kill_tree(child);
             let _ = child.wait();
             let mut bad: Vec<String> = p.download.iter().map(|f| f.path.clone()).collect();
             bad.extend(p.delete);
