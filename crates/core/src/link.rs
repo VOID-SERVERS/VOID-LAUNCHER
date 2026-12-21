@@ -6,6 +6,7 @@
 use anyhow::{Context, Result, bail};
 use rand::distr::{Alphanumeric, SampleString};
 use std::io::{Read, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::net::{TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 use url::Url;
@@ -34,8 +35,16 @@ impl CallbackServer {
 
     /// Ждёт обратный вызов с верным `state` и возвращает код. Посторонние запросы (иконка, чужой state) отклоняются.
     pub fn wait_for_code(&self, timeout: Duration) -> Result<String> {
+        self.wait_for_code_cancellable(timeout, &AtomicBool::new(false))
+    }
+
+    /// То же, но ожидание можно прервать снаружи (кнопка «Отмена» в интерфейсе).
+    pub fn wait_for_code_cancellable(&self, timeout: Duration, cancel: &AtomicBool) -> Result<String> {
         let deadline = Instant::now() + timeout;
         loop {
+            if cancel.load(Ordering::Relaxed) {
+                bail!("привязка отменена");
+            }
             match self.listener.accept() {
                 Ok((mut stream, _)) => {
                     if let Some(code) = handle(&mut stream, &self.state) {
@@ -151,6 +160,16 @@ mod tests {
         });
         assert_eq!(srv.wait_for_code(Duration::from_secs(5)).unwrap(), "good");
         t.join().unwrap();
+    }
+
+    #[test]
+    fn wait_can_be_cancelled() {
+        let srv = CallbackServer::start().unwrap();
+        let cancel = AtomicBool::new(true);
+        let started = Instant::now();
+        let err = srv.wait_for_code_cancellable(Duration::from_secs(30), &cancel).unwrap_err();
+        assert!(err.to_string().contains("отменена"));
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 
     #[test]

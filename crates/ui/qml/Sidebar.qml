@@ -230,8 +230,8 @@ Rectangle {
                 opacity: root.collapsed ? 0 : 1
                 visible: opacity > 0
                 Behavior on opacity { NumberAnimation { duration: 150 } }
-                Text { text: Ui.steamId.length > 0 ? "Steam " + Ui.steamId.slice(-6) : "Steam не найден"; color: Ui.text; font.pixelSize: 12 }
-                Text { text: "аккаунт не привязан"; color: Ui.muted; font.pixelSize: 11 }
+                Text { text: Ui.steamId.length > 0 ? qsTr("Steam %1").arg(Ui.steamId.slice(-6)) : qsTr("Steam не найден"); color: Ui.text; font.pixelSize: 12 }
+                Text { text: Launcher.steamId.length === 0 ? qsTr("проверяем привязку…") : (Launcher.steamId === Ui.steamId ? qsTr("аккаунт совпадает") : qsTr("не совпадает с привязкой")); color: (Launcher.steamId.length > 0 && Launcher.steamId !== Ui.steamId) ? "#ef5b6b" : Ui.muted; font.pixelSize: 11 }
             }
         }
     }

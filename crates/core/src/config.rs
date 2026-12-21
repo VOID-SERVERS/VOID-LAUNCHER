@@ -83,7 +83,10 @@ impl Config {
     /// Адрес панели с учётом переменной окружения; ошибка, если он нигде не задан.
     pub fn panel_url(&self) -> Result<String> {
         let from_env = std::env::var("VRPG_PANEL_URL").ok().filter(|s| !s.trim().is_empty());
-        let url = from_env.unwrap_or_else(|| self.panel_url.clone());
+        let configured = Some(self.panel_url.clone()).filter(|s| !s.trim().is_empty());
+        // Адрес по умолчанию вшивается при сборке релиза: VRPG_DEFAULT_PANEL_URL=... cargo build --release
+        let built_in = option_env!("VRPG_DEFAULT_PANEL_URL").map(str::to_string).filter(|s| !s.trim().is_empty());
+        let url = from_env.or(configured).or(built_in).unwrap_or_default();
         if url.trim().is_empty() {
             anyhow::bail!("не задан адрес панели: переменная VRPG_PANEL_URL или поле panel_url в config.json");
         }

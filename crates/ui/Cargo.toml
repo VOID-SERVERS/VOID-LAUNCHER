@@ -11,10 +11,12 @@ name = "void-launcher"
 path = "src/main.rs"
 
 [dependencies]
+anyhow = "1"
 cxx = "1.0.206"
 cxx-qt = "0.10.0"
 cxx-qt-lib = { version = "0.10.0", features = ["qt_qml", "qt_gui"] }
 vrpg-core = { path = "../core" }
+webbrowser = "1"
 
 [build-dependencies]
 cxx-qt-build = "0.10.0"

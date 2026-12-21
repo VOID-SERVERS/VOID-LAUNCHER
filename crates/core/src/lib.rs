@@ -4,6 +4,12 @@
 //! сверить активный аккаунт Steam с привязанным, получить у панели свежий ключ запуска и стартовать игру
 //! с переменными `VRPG_LAUNCH_KEY` и `VRPG_STEAM_ID` (их читает клиентский мод `vrpg_client`).
 
+/// Имя устройства для личного кабинета: имя компьютера или «Лаунчер».
+pub fn device_name() -> String {
+    let host = std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_default();
+    if host.is_empty() { "Лаунчер".into() } else { host }
+}
+
 pub mod api;
 pub mod config;
 pub mod launch;

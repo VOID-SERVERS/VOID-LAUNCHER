@@ -51,7 +51,18 @@ ApplicationWindow {
         if (argValue("theme")) Ui.applyDark(argValue("theme") !== "light")
         if (argValue("accent")) Ui.applyAccent(argValue("accent"))
         if (argValue("collapse")) Ui.applyCollapsed(argValue("collapse") === "1")
+        if (argValue("startlink")) Launcher.startLink()
         if (argValue("snapshot")) snapTimer.start()
+    }
+
+    Connections {
+        target: Launcher
+        enabled: win.argValue("logstate") !== ""
+        function onLinkUrlChanged() { console.log("STATE linkUrl=" + Launcher.linkUrl) }
+        function onLinkedChanged() { console.log("STATE linked=" + Launcher.linked) }
+        function onSteamIdChanged() { console.log("STATE steamId=" + Launcher.steamId) }
+        function onWaitingChanged() { console.log("STATE waiting=" + Launcher.waiting) }
+        function onErrorChanged() { console.log("STATE error=" + Launcher.error) }
     }
 
     onClosing: Ui.saveWindow(x, y, width, height, maximized)
@@ -84,7 +95,16 @@ ApplicationWindow {
             anchors.right: parent.right
         }
 
+        WelcomePage {
+            anchors.top: titleBar.bottom
+            anchors.bottom: parent.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+            visible: !Launcher.linked && win.argValue("forcelinked") === ""
+        }
+
         Row {
+            visible: Launcher.linked || win.argValue("forcelinked") !== ""
             anchors.top: titleBar.bottom
             anchors.bottom: parent.bottom
             anchors.left: parent.left

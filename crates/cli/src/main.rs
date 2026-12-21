@@ -64,11 +64,6 @@ fn run() -> Result<()> {
     }
 }
 
-fn device_name() -> String {
-    let host = std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_default();
-    if host.is_empty() { "Лаунчер".into() } else { host }
-}
-
 fn link(name: Option<String>, no_browser: bool, timeout: u64) -> Result<()> {
     let cfg = Config::load()?;
     let client = PanelClient::new(&cfg.panel_url()?)?;
@@ -79,7 +74,7 @@ fn link(name: Option<String>, no_browser: bool, timeout: u64) -> Result<()> {
         println!("(браузер открыть не удалось, откройте ссылку вручную)");
     }
     let code = server.wait_for_code(Duration::from_secs(timeout))?;
-    let linked = client.exchange(&code, &name.unwrap_or_else(device_name))?;
+    let linked = client.exchange(&code, &name.unwrap_or_else(vrpg_core::device_name))?;
     OsTokenStore::new()?.save(&linked.token)?;
     println!("Готово: устройство №{} привязано к аккаунту Steam {}.", linked.device_id, linked.steam_id);
     Ok(())

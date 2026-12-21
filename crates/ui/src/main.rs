@@ -1,4 +1,5 @@
 mod palette;
+mod launcher_state;
 mod ui_state;
 
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QUrl};

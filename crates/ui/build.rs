@@ -1,7 +1,7 @@
 use cxx_qt_build::{CxxQtBuilder, QResource, QResources, QmlModule};
 
 fn main() {
-    CxxQtBuilder::new_qml_module(QmlModule::new("org.voidservers.launcher").qml_files([
+    let builder = CxxQtBuilder::new_qml_module(QmlModule::new("org.voidservers.launcher").qml_files([
         "qml/main.qml",
         "qml/Icon.qml",
         "qml/TitleBar.qml",
@@ -9,6 +9,7 @@ fn main() {
         "qml/NavItem.qml",
         "qml/HomePage.qml",
         "qml/SettingsPage.qml",
+        "qml/WelcomePage.qml",
     ]))
     .qrc_resources([
         "assets/void-logo.svg",
@@ -18,7 +19,17 @@ fn main() {
         "assets/icons/chevron.svg",
     ])
     // Стиль Basic: единственный, где можно полностью менять вид элементов.
-    .qrc_resources(QResources::new().resource(QResource::new().prefix("/").file("qtquickcontrols2.conf")))
-    .files(["src/ui_state.rs"])
-    .build();
+    .qrc_resources(QResources::new().resource(QResource::new().prefix("/").file("qtquickcontrols2.conf")));
+
+    // Сгенерированный из QML C++ содержит строки в UTF-8: MSVC без этого флага читает их в кодировке системы.
+    // SAFETY: мы только добавляем флаг компилятора и не трогаем настройки, которые задаёт cxx-qt-build.
+    let builder = unsafe {
+        builder.cc_builder(|cc| {
+            if cc.get_compiler().is_like_msvc() {
+                cc.flag("/utf-8");
+            }
+        })
+    };
+
+    builder.files(["src/ui_state.rs", "src/launcher_state.rs"]).build();
 }
