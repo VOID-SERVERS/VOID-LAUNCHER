@@ -56,6 +56,7 @@ ApplicationWindow {
 
     Component.onCompleted: {
         restoreGeometry()
+        Launcher.checkUpdate()
         var p = argValue("page")
         if (p) page = p
         if (argValue("theme")) Ui.applyDark(argValue("theme") !== "light")
@@ -232,6 +233,36 @@ ApplicationWindow {
                 Loader {
                     anchors.fill: parent
                     sourceComponent: win.page === "settings" ? settingsPage : (win.page === "home" ? homePage : buildStub)
+                }
+                Rectangle {
+                    id: updateBanner
+                    visible: Launcher.updateVersion.length > 0 || win.argValue("fakeupdate") !== ""
+                    anchors.bottom: parent.bottom
+                    anchors.right: parent.right
+                    anchors.margins: 16
+                    width: bannerRow.implicitWidth + 32
+                    height: 52
+                    radius: 12
+                    color: Ui.panel
+                    border.color: Ui.accent
+                    Row {
+                        id: bannerRow
+                        anchors.centerIn: parent
+                        spacing: 14
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            color: Ui.text
+                            font.pixelSize: 13
+                            text: qsTr("Новая версия лаунчера готова") + " " + (Launcher.updateVersion || "0.2.0")
+                        }
+                        AppButton {
+                            anchors.verticalCenter: parent.verticalCenter
+                            primary: true
+                            enabled: !Launcher.updating
+                            text: Launcher.updating ? qsTr("Установка…") : qsTr("Обновить")
+                            onClicked: Launcher.installUpdate()
+                        }
+                    }
                 }
                 Component { id: homePage; HomePage { builds: win.buildList; news: win.newsList; lang: win.lang; onOpenBuild: function (s) { win.openBuild(s) } } }
                 Component { id: settingsPage; SettingsPage {} }

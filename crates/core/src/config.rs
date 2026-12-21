@@ -44,6 +44,13 @@ pub struct UiSettings {
     /// Игрок принял политику конфиденциальности (показывается один раз при первом запуске).
     #[serde(default)]
     pub privacy_accepted: bool,
+    /// Канал обновлений лаунчера: `stable` или `beta`.
+    #[serde(default = "default_channel")]
+    pub channel: String,
+}
+
+fn default_channel() -> String {
+    "stable".into()
 }
 
 fn default_after() -> String {
@@ -56,7 +63,7 @@ fn default_lang() -> String {
 
 impl Default for UiSettings {
     fn default() -> Self {
-        Self { theme: "dark".into(), accent: "#7c5cff".into(), window: WindowState::default(), sidebar_collapsed: false, hide_incompatible: false, after_launch: default_after(), lang: default_lang(), privacy_accepted: false }
+        Self { theme: "dark".into(), accent: "#7c5cff".into(), window: WindowState::default(), sidebar_collapsed: false, hide_incompatible: false, after_launch: default_after(), lang: default_lang(), privacy_accepted: false, channel: default_channel() }
     }
 }
 

@@ -46,6 +46,19 @@ pub fn verify_signature(pubkey_hex: &str, sha256_hex: &str, signature_hex: &str)
     VerifyingKey::from_bytes(&key)?.verify(&digest, &Signature::from_bytes(&sig)).context("подпись обновления неверна")
 }
 
+/// Куда смотреть за обновлениями: адрес `latest.json` и открытый ключ издателя.
+/// Задаются переменными `VRPG_UPDATE_URL` / `VRPG_UPDATE_KEY` или вшиваются при сборке релиза.
+/// В адресе `{channel}` заменяется на `stable` или `beta`. Без обоих значений обновления отключены.
+pub fn endpoint(channel: &str) -> Option<(String, String)> {
+    let pick = |env: &str, built: Option<&str>| {
+        std::env::var(env).ok().or(built.map(str::to_string)).map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+    };
+    let url = pick("VRPG_UPDATE_URL", option_env!("VRPG_DEFAULT_UPDATE_URL"))?;
+    let key = pick("VRPG_UPDATE_KEY", option_env!("VRPG_DEFAULT_UPDATE_KEY"))?;
+    let channel = if channel == "beta" { "beta" } else { "stable" };
+    Some((url.replace("{channel}", channel), key))
+}
+
 /// Запрашивает описание релиза. `None` — новой версии нет.
 pub fn check(manifest_url: &str, current: &str) -> Result<Option<Release>> {
     let http = reqwest::blocking::Client::builder().timeout(std::time::Duration::from_secs(15)).build()?;

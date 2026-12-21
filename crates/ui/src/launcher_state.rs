@@ -35,7 +35,19 @@ pub mod qobject {
         #[qproperty(QString, news_json, cxx_name = "newsJson")]
         /// Идёт обновление списка сборок и новостей.
         #[qproperty(bool, refreshing)]
+        /// Версия доступного обновления лаунчера (пусто, если нового нет).
+        #[qproperty(QString, update_version, cxx_name = "updateVersion")]
+        /// Идёт загрузка обновления.
+        #[qproperty(bool, updating)]
         type Launcher = super::LauncherRust;
+
+        #[qinvokable]
+        #[cxx_name = "checkUpdate"]
+        fn check_update(self: Pin<&mut Launcher>);
+
+        #[qinvokable]
+        #[cxx_name = "installUpdate"]
+        fn install_update(self: Pin<&mut Launcher>);
 
         #[qinvokable]
         fn refresh(self: Pin<&mut Launcher>);
@@ -70,7 +82,12 @@ pub struct LauncherRust {
     builds_json: QString,
     news_json: QString,
     refreshing: bool,
+    update_version: QString,
+    updating: bool,
 }
+
+/// Найденное обновление, которое ждёт установки.
+static PENDING: Mutex<Option<vrpg_core::update::Release>> = Mutex::new(None);
 
 /// Флаг отмены текущей привязки.
 static CANCEL: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
@@ -154,6 +171,45 @@ impl qobject::Launcher {
         fetch_lists(self.qt_thread());
     }
 
+    pub fn check_update(self: Pin<&mut Self>) {
+        let channel = Config::load().map(|c| c.ui.channel).unwrap_or_default();
+        let Some((url, _)) = vrpg_core::update::endpoint(&channel) else { return };
+        let qt = self.qt_thread();
+        std::thread::spawn(move || {
+            if let Ok(Some(rel)) = vrpg_core::update::check(&url, env!("CARGO_PKG_VERSION")) {
+                let version = rel.version.clone();
+                *PENDING.lock().unwrap() = Some(rel);
+                let _ = qt.queue(move |mut o| o.as_mut().set_update_version(q(&version)));
+            }
+        });
+    }
+
+    pub fn install_update(mut self: Pin<&mut Self>) {
+        if *self.updating() {
+            return;
+        }
+        let channel = Config::load().map(|c| c.ui.channel).unwrap_or_default();
+        let (Some((_, key)), Some(rel)) = (vrpg_core::update::endpoint(&channel), PENDING.lock().unwrap().clone()) else { return };
+        self.as_mut().set_updating(true);
+        let qt = self.qt_thread();
+        std::thread::spawn(move || {
+            let name = rel.url.rsplit('/').next().filter(|n| !n.is_empty()).unwrap_or("void-launcher-update").to_string();
+            let dest = std::env::temp_dir().join(name);
+            let result = vrpg_core::update::download(&rel, &key, &dest);
+            let _ = qt.queue(move |mut o| {
+                o.as_mut().set_updating(false);
+                match result {
+                    // Установщик запускает сам игрок; лаунчер при этом закрывается, чтобы не мешать замене файлов
+                    Ok(()) => {
+                        let _ = open_path(&dest);
+                        std::process::exit(0);
+                    }
+                    Err(e) => o.as_mut().set_error(q(&user_message(&e))),
+                }
+            });
+        });
+    }
+
     pub fn start_link(mut self: Pin<&mut Self>) {
         if *self.waiting() {
             return;
@@ -222,5 +278,17 @@ impl Initialize for qobject::Launcher {
                 Err(_) => {} // сети нет: остаёмся привязанными
             }
         });
+    }
+}
+
+/// Открывает файл программой по умолчанию (для установщика обновления).
+fn open_path(p: &std::path::Path) -> std::io::Result<std::process::Child> {
+    #[cfg(windows)]
+    {
+        std::process::Command::new("cmd").args(["/C", "start", ""]).arg(p).spawn()
+    }
+    #[cfg(not(windows))]
+    {
+        std::process::Command::new("xdg-open").arg(p).spawn()
     }
 }
