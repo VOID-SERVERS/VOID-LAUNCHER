@@ -14,6 +14,14 @@ ApplicationWindow {
     flags: Qt.Window | Qt.FramelessWindowHint
 
     property string page: "home"
+    readonly property string lang: Qt.locale().name.indexOf("ru") === 0 ? "ru" : "en"
+    property var buildList: parseJson(Launcher.buildsJson)
+    property var newsList: parseJson(Launcher.newsJson)
+    function parseJson(s) {
+        try { return s ? JSON.parse(s) : [] } catch (e) { return [] }
+    }
+    function pick(obj, l) { return (obj && (obj[l] || obj.ru)) || "" }
+    function openBuild(slug) { page = "build:" + slug }
     readonly property bool maximized: visibility === Window.Maximized
     readonly property int edge: 6
 
@@ -52,6 +60,17 @@ ApplicationWindow {
         if (argValue("accent")) Ui.applyAccent(argValue("accent"))
         if (argValue("collapse")) Ui.applyCollapsed(argValue("collapse") === "1")
         if (argValue("startlink")) Launcher.startLink()
+        if (argValue("fakedata")) {
+            Launcher.buildsJson = JSON.stringify([
+                { slug: "void-vrpg", title: "Void VRPG", subtitle: "Void VanillaRPG", mcVersion: "26.4.1", loader: "neoforge", java: 25, main: true,
+                  description: { ru: "Ванильная RPG с общим миром, профессиями и сезонами.", en: "Vanilla RPG with a shared world, professions and seasons." } },
+                { slug: "creative", title: "Творческий", subtitle: "Void Creative", mcVersion: "26.4.1", loader: "neoforge", java: 25, main: false, description: { ru: "Строительство без ограничений." } }
+            ])
+            Launcher.newsJson = JSON.stringify([
+                { id: 2, title: { ru: "Сезон 3 стартует в субботу" }, body: { ru: "Новая карта мира, обновлённые профессии и баланс экономики." }, publishedAt: "2026-12-18T10:00:00Z" },
+                { id: 1, title: { ru: "Запуск Void Launcher" }, body: { ru: "Теперь играть можно через лаунчер: быстрый вход и автоматические обновления." }, publishedAt: "2026-12-10T10:00:00Z" }
+            ])
+        }
         if (argValue("snapshot")) snapTimer.start()
     }
 
@@ -114,8 +133,9 @@ ApplicationWindow {
                 id: sidebar
                 height: parent.height
                 page: win.page
+                buildList: win.buildList
                 onNavigate: function (p) { win.page = p }
-                onRefreshRequested: console.log("обновление списка сборок: пока заглушка")
+                onRefreshRequested: Launcher.refresh()
             }
 
             Item {
@@ -127,7 +147,7 @@ ApplicationWindow {
                     anchors.fill: parent
                     sourceComponent: win.page === "settings" ? settingsPage : (win.page === "home" ? homePage : buildStub)
                 }
-                Component { id: homePage; HomePage {} }
+                Component { id: homePage; HomePage { builds: win.buildList; news: win.newsList; lang: win.lang; onOpenBuild: function (s) { win.openBuild(s) } } }
                 Component { id: settingsPage; SettingsPage {} }
                 Component {
                     id: buildStub

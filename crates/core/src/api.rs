@@ -1,7 +1,7 @@
 //! Клиент API панели (то, что нужно лаунчеру). Сервер: `panel/internal/web/devices.go`.
 
 use anyhow::{Context, Result, bail};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde::de::DeserializeOwned;
 use std::time::Duration;
 
@@ -33,6 +33,71 @@ pub struct LaunchKey {
     pub steam_id: String,
     #[serde(rename = "expiresIn")]
     pub expires_in: u64,
+}
+
+/// Права на файлы сборки: что игрок может менять, что защищено, какие моды запрещены.
+#[derive(Debug, Deserialize, Serialize, Default, Clone, PartialEq)]
+pub struct Rules {
+    #[serde(default)]
+    pub editable: Vec<String>,
+    #[serde(default)]
+    pub locked: Vec<String>,
+    #[serde(default, rename = "bannedMods")]
+    pub banned_mods: Vec<String>,
+}
+
+/// Сборка, доступная игроку.
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq)]
+pub struct Build {
+    pub slug: String,
+    pub title: String,
+    #[serde(default)]
+    pub subtitle: String,
+    #[serde(default)]
+    pub description: std::collections::HashMap<String, String>,
+    #[serde(default, rename = "mcVersion")]
+    pub mc_version: String,
+    #[serde(default)]
+    pub loader: String,
+    #[serde(default, rename = "loaderVersion")]
+    pub loader_version: String,
+    #[serde(default, rename = "java")]
+    pub java_major: u32,
+    #[serde(default)]
+    pub main: bool,
+    #[serde(default)]
+    pub rules: Rules,
+}
+
+/// Новость проекта.
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq)]
+pub struct NewsItem {
+    pub id: i64,
+    #[serde(default)]
+    pub title: std::collections::HashMap<String, String>,
+    #[serde(default)]
+    pub body: std::collections::HashMap<String, String>,
+    #[serde(default, rename = "imageUrl")]
+    pub image_url: String,
+    #[serde(default, rename = "linkUrl")]
+    pub link_url: String,
+    #[serde(default, rename = "publishedAt")]
+    pub published_at: String,
+}
+
+/// Текст на нужном языке; если перевода нет, берётся русский.
+pub fn localized<'a>(m: &'a std::collections::HashMap<String, String>, lang: &str) -> &'a str {
+    m.get(lang).filter(|s| !s.is_empty()).or_else(|| m.get("ru")).map(String::as_str).unwrap_or("")
+}
+
+#[derive(Debug, Deserialize)]
+struct BuildList {
+    builds: Vec<Build>,
+}
+
+#[derive(Debug, Deserialize)]
+struct NewsList {
+    news: Vec<NewsItem>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -93,6 +158,26 @@ impl PanelClient {
             .send()
             .context("панель недоступна")?;
         parse(r)
+    }
+
+    pub fn builds(&self, token: &str) -> Result<Vec<Build>> {
+        let r = self
+            .http
+            .get(format!("{}/api/launcher/builds", self.base))
+            .bearer_auth(token)
+            .send()
+            .context("панель недоступна")?;
+        Ok(parse::<BuildList>(r)?.builds)
+    }
+
+    pub fn news(&self, token: &str, limit: u32) -> Result<Vec<NewsItem>> {
+        let r = self
+            .http
+            .get(format!("{}/api/launcher/news?limit={limit}", self.base))
+            .bearer_auth(token)
+            .send()
+            .context("панель недоступна")?;
+        Ok(parse::<NewsList>(r)?.news)
     }
 
     pub fn launch_key(&self, token: &str) -> Result<LaunchKey> {
@@ -164,6 +249,23 @@ mod tests {
         assert!(seen[1].starts_with("GET /api/launcher/me"));
         assert!(seen[1].to_lowercase().contains("authorization: bearer vrpgd_abc"));
         assert!(seen[2].starts_with("POST /api/launcher/launch-key"));
+    }
+
+    #[test]
+    fn builds_and_news_parse() {
+        let (url, h) = fake_server(vec![
+            (200, r#"{"builds":[{"slug":"void-vrpg","title":"Void VRPG","subtitle":"Void VanillaRPG","description":{"ru":"р","en":""},"mcVersion":"26.4.1","loader":"neoforge","java":25,"main":true,"rules":{"editable":["options.txt"],"locked":[],"bannedMods":["xray"]}}]}"#),
+            (200, r#"{"news":[{"id":1,"title":{"ru":"Привет","en":""},"body":{"ru":"т"},"imageUrl":"","linkUrl":"","publishedAt":"2026-12-01T00:00:00Z"}]}"#),
+        ]);
+        let c = PanelClient::new(&url).unwrap();
+        let b = c.builds("t").unwrap();
+        assert_eq!((b[0].slug.as_str(), b[0].java_major, b[0].main), ("void-vrpg", 25, true));
+        assert_eq!(b[0].rules.banned_mods, vec!["xray"]);
+        let n = c.news("t", 5).unwrap();
+        assert_eq!(localized(&n[0].title, "en"), "Привет");
+        assert_eq!(localized(&b[0].description, "en"), "р");
+        let seen = h.join().unwrap();
+        assert!(seen[1].starts_with("GET /api/launcher/news?limit=5"));
     }
 
     #[test]

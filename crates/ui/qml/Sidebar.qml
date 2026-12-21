@@ -20,11 +20,8 @@ Rectangle {
         color: Ui.line
     }
 
-    // Список сборок. Пока одна основная; остальные придут из панели вместе с менеджером сборок.
-    ListModel {
-        id: builds
-        ListElement { key: "void-vrpg"; title: "Void VRPG"; subtitle: "Void VanillaRPG" }
-    }
+    // Список сборок приходит из панели (массив объектов с slug, title, subtitle)
+    property var buildList: []
 
     Column {
         id: top
@@ -138,12 +135,13 @@ Rectangle {
         anchors.rightMargin: 10
         spacing: 3
         clip: true
-        model: builds
+        model: root.buildList
         boundsBehavior: Flickable.StopAtBounds
         delegate: Rectangle {
-            required property string key
-            required property string title
-            required property string subtitle
+            required property var modelData
+            readonly property string key: modelData.slug
+            readonly property string title: modelData.title
+            readonly property string subtitle: modelData.subtitle || ''
             width: list.width
             height: 48
             radius: 9

@@ -29,7 +29,16 @@ pub mod qobject {
         #[qproperty(QString, link_url, cxx_name = "linkUrl")]
         /// Текст ошибки для показа пользователю.
         #[qproperty(QString, error)]
+        /// Сборки игрока в JSON (массив); пусто, пока список не получен.
+        #[qproperty(QString, builds_json, cxx_name = "buildsJson")]
+        /// Новости в JSON (массив).
+        #[qproperty(QString, news_json, cxx_name = "newsJson")]
+        /// Идёт обновление списка сборок и новостей.
+        #[qproperty(bool, refreshing)]
         type Launcher = super::LauncherRust;
+
+        #[qinvokable]
+        fn refresh(self: Pin<&mut Launcher>);
 
         #[qinvokable]
         #[cxx_name = "startLink"]
@@ -58,6 +67,9 @@ pub struct LauncherRust {
     steam_id: QString,
     link_url: QString,
     error: QString,
+    builds_json: QString,
+    news_json: QString,
+    refreshing: bool,
 }
 
 /// Флаг отмены текущей привязки.
@@ -97,11 +109,51 @@ fn run_link(qt: cxx_qt::CxxQtThread<qobject::Launcher>, cancel: Arc<AtomicBool>)
         o.as_mut().set_steam_id(q(&steam));
         o.as_mut().set_error(q(""));
         o.as_mut().set_linked(true);
+        o.as_mut().refresh();
     });
     Ok(())
 }
 
+/// Загружает сборки и новости и отдаёт их в поток Qt. Сеть недоступна — остаются прежние данные.
+fn fetch_lists(qt: cxx_qt::CxxQtThread<qobject::Launcher>) {
+    std::thread::spawn(move || {
+        let result = (|| -> anyhow::Result<(String, String)> {
+            let token = OsTokenStore::new()?.load()?.ok_or_else(|| anyhow::anyhow!("устройство не привязано"))?;
+            let client = PanelClient::new(&Config::load()?.panel_url()?)?;
+            let builds = client.builds(&token)?;
+            let news = client.news(&token, 10).unwrap_or_default();
+            Ok((serde_json::to_string(&builds)?, serde_json::to_string(&news)?))
+        })();
+        let _ = qt.queue(move |mut o| {
+            o.as_mut().set_refreshing(false);
+            match result {
+                Ok((b, n)) => {
+                    o.as_mut().set_builds_json(q(&b));
+                    o.as_mut().set_news_json(q(&n));
+                }
+                Err(e) => {
+                    if e.downcast_ref::<PanelError>().is_some_and(|p| p.status == 401) {
+                        if let Ok(store) = OsTokenStore::new() {
+                            let _ = store.clear();
+                        }
+                        o.as_mut().set_error(q("Устройство отвязано на сайте. Привяжите его снова"));
+                        o.as_mut().set_linked(false);
+                    }
+                }
+            }
+        });
+    });
+}
+
 impl qobject::Launcher {
+    pub fn refresh(mut self: Pin<&mut Self>) {
+        if *self.refreshing() || !*self.linked() {
+            return;
+        }
+        self.as_mut().set_refreshing(true);
+        fetch_lists(self.qt_thread());
+    }
+
     pub fn start_link(mut self: Pin<&mut Self>) {
         if *self.waiting() {
             return;
@@ -149,6 +201,7 @@ impl Initialize for qobject::Launcher {
             return;
         };
         self.as_mut().set_linked(true);
+        self.as_mut().refresh();
         let qt = self.qt_thread();
         std::thread::spawn(move || {
             let Ok(url) = Config::load().and_then(|c| c.panel_url()) else { return };
