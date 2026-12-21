@@ -16,3 +16,4 @@ pub mod launch;
 pub mod link;
 pub mod steam;
 pub mod store;
+pub mod sync;

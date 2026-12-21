@@ -1,0 +1,410 @@
+//! Файлы сборки: манифест, план синхронизации (проверка → удаление лишнего → докачка) и сама докачка.
+//!
+//! Раскладка источника: `manifest.json` в корне и файлы рядом по их путям из манифеста.
+//! Правила панели (`Rules`) задают, что игрок может менять (`editable`: такие файлы не перезаписываются
+//! и не удаляются), остальное в управляемых каталогах приводится к эталону.
+
+use crate::api::Rules;
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::HashSet;
+use std::fs;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct FileEntry {
+    pub path: String,
+    pub sha256: String,
+    pub size: u64,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct Manifest {
+    pub version: u32,
+    #[serde(default)]
+    pub build: String,
+    #[serde(default)]
+    pub revision: String,
+    /// Каталоги, в которых лишние файлы удаляются (например `mods`, `libraries`).
+    #[serde(default)]
+    pub managed: Vec<String>,
+    pub files: Vec<FileEntry>,
+}
+
+/// Откуда берутся файлы.
+pub trait Source {
+    fn manifest(&self) -> Result<Manifest>;
+    /// Пишет содержимое файла в `out`.
+    fn fetch(&self, path: &str, out: &mut dyn Write) -> Result<()>;
+}
+
+/// Источник по HTTP: `<base>/manifest.json` и `<base>/<путь>`.
+pub struct HttpSource {
+    base: String,
+    http: reqwest::blocking::Client,
+}
+
+impl HttpSource {
+    pub fn new(base: &str) -> Result<Self> {
+        let http = reqwest::blocking::Client::builder()
+            .user_agent(concat!("vrpg-launcher/", env!("CARGO_PKG_VERSION")))
+            .timeout(std::time::Duration::from_secs(600))
+            .build()?;
+        Ok(Self { base: base.trim_end_matches('/').to_string(), http })
+    }
+
+    /// Адрес «сырых» файлов ветки для GitHub-репозитория; для остальных адресов `repo` используется как есть.
+    pub fn raw_base(repo_url: &str, git_ref: &str) -> String {
+        let r = repo_url.trim_end_matches('/').trim_end_matches(".git");
+        match r.strip_prefix("https://github.com/") {
+            Some(path) => format!("https://raw.githubusercontent.com/{path}/{git_ref}"),
+            None => r.to_string(),
+        }
+    }
+}
+
+impl Source for HttpSource {
+    fn manifest(&self) -> Result<Manifest> {
+        let r = self.http.get(format!("{}/manifest.json", self.base)).send().context("источник сборки недоступен")?;
+        if !r.status().is_success() {
+            bail!("манифест сборки не получен (код {})", r.status().as_u16());
+        }
+        r.json().context("манифест сборки повреждён")
+    }
+
+    fn fetch(&self, path: &str, out: &mut dyn Write) -> Result<()> {
+        let url = format!("{}/{}", self.base, path.split('/').map(|s| urlencode(s)).collect::<Vec<_>>().join("/"));
+        let mut r = self.http.get(url).send().context("источник сборки недоступен")?;
+        if !r.status().is_success() {
+            bail!("файл {path} не получен (код {})", r.status().as_u16());
+        }
+        std::io::copy(&mut r, out)?;
+        Ok(())
+    }
+}
+
+fn urlencode(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// Что нужно сделать, чтобы каталог игры совпал с эталоном.
+#[derive(Debug, Default, PartialEq)]
+pub struct Plan {
+    pub download: Vec<FileEntry>,
+    pub delete: Vec<String>,
+    /// Сколько существующих файлов не совпало с эталоном и будет заменено («N файлов восстановлено»).
+    pub restored: usize,
+    /// Файлы игрока, оставленные нетронутыми по правилам.
+    pub kept: usize,
+}
+
+impl Plan {
+    pub fn is_clean(&self) -> bool {
+        self.download.is_empty() && self.delete.is_empty()
+    }
+    pub fn download_bytes(&self) -> u64 {
+        self.download.iter().map(|f| f.size).sum()
+    }
+}
+
+/// Этапы для интерфейса.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Progress {
+    Verifying { done: usize, total: usize },
+    Removing { done: usize, total: usize },
+    Downloading { done_bytes: u64, total_bytes: u64, file: String },
+}
+
+/// Путь из манифеста должен быть относительным и не выходить из каталога игры.
+pub fn safe_rel(p: &str) -> Result<PathBuf> {
+    let norm = p.replace('\\', "/");
+    if norm.is_empty() || norm.starts_with('/') || norm.contains(':') || norm.split('/').any(|s| s == ".." || s.is_empty() || s == ".") {
+        bail!("недопустимый путь в манифесте: {p}");
+    }
+    Ok(norm.split('/').collect())
+}
+
+/// Совпадение пути с маской: `*` — любые символы кроме `/`, `**` — любые, `?` — один символ, `каталог/` — всё внутри.
+pub fn glob_match(pattern: &str, path: &str) -> bool {
+    let mut pat = pattern.replace('\\', "/");
+    if pat.ends_with('/') {
+        pat.push_str("**");
+    }
+    let p: Vec<char> = pat.chars().collect();
+    let s: Vec<char> = path.replace('\\', "/").chars().collect();
+    fn rec(p: &[char], s: &[char]) -> bool {
+        match p.first() {
+            None => s.is_empty(),
+            Some('*') if p.get(1) == Some(&'*') => {
+                let rest = &p[2..];
+                (0..=s.len()).any(|i| rec(rest, &s[i..]))
+            }
+            Some('*') => {
+                let rest = &p[1..];
+                (0..=s.len()).any(|i| rec(rest, &s[i..]) && !s[..i].contains(&'/'))
+            }
+            Some('?') => !s.is_empty() && s[0] != '/' && rec(&p[1..], &s[1..]),
+            Some(c) => s.first() == Some(c) && rec(&p[1..], &s[1..]),
+        }
+    }
+    rec(&p, &s)
+}
+
+fn is_editable(rules: &Rules, rel: &str) -> bool {
+    rules.editable.iter().any(|p| glob_match(p, rel))
+}
+
+pub fn hash_file(path: &Path) -> Result<String> {
+    let mut f = fs::File::open(path)?;
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Ok(hex(&h.finalize()))
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn walk(dir: &Path, base: &Path, out: &mut Vec<String>) {
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            walk(&p, base, out);
+        } else if let Ok(rel) = p.strip_prefix(base) {
+            out.push(rel.to_string_lossy().replace('\\', "/"));
+        }
+    }
+}
+
+/// Сверяет каталог игры с манифестом и строит план. Ничего не меняет на диске.
+pub fn plan(root: &Path, m: &Manifest, rules: &Rules, progress: &mut dyn FnMut(Progress)) -> Result<Plan> {
+    let mut plan = Plan::default();
+    let total = m.files.len();
+    let mut known: HashSet<String> = HashSet::new();
+    for (i, f) in m.files.iter().enumerate() {
+        safe_rel(&f.path)?;
+        let rel = f.path.replace('\\', "/");
+        known.insert(rel.clone());
+        progress(Progress::Verifying { done: i, total });
+        let full = root.join(safe_rel(&rel)?);
+        if !full.is_file() {
+            plan.download.push(f.clone());
+        } else if is_editable(rules, &rel) {
+            plan.kept += 1;
+        } else if hash_file(&full)? != f.sha256.to_lowercase() {
+            plan.restored += 1;
+            plan.download.push(f.clone());
+        }
+    }
+    progress(Progress::Verifying { done: total, total });
+    for dir in &m.managed {
+        let rel = safe_rel(dir)?;
+        let mut found = Vec::new();
+        walk(&root.join(&rel), root, &mut found);
+        for p in found {
+            if !known.contains(&p) && !is_editable(rules, &p) {
+                plan.delete.push(p);
+            }
+        }
+    }
+    plan.delete.sort();
+    Ok(plan)
+}
+
+/// Выполняет план: удаляет лишнее и докачивает недостающее с проверкой хэша.
+pub fn apply(root: &Path, plan: &Plan, src: &dyn Source, progress: &mut dyn FnMut(Progress)) -> Result<()> {
+    let total = plan.delete.len();
+    for (i, rel) in plan.delete.iter().enumerate() {
+        progress(Progress::Removing { done: i, total });
+        let full = root.join(safe_rel(rel)?);
+        match fs::remove_file(&full) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e).with_context(|| format!("не удалось удалить {rel}")),
+        }
+    }
+    progress(Progress::Removing { done: total, total });
+
+    let total_bytes = plan.download_bytes();
+    let mut done_bytes = 0u64;
+    for f in &plan.download {
+        progress(Progress::Downloading { done_bytes, total_bytes, file: f.path.clone() });
+        let full = root.join(safe_rel(&f.path)?);
+        if let Some(parent) = full.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let part = full.with_extension(format!("{}.part", full.extension().and_then(|e| e.to_str()).unwrap_or("")));
+        let mut last = None;
+        for _attempt in 0..3 {
+            match download_one(src, f, &part) {
+                Ok(()) => {
+                    last = None;
+                    break;
+                }
+                Err(e) => last = Some(e),
+            }
+        }
+        if let Some(e) = last {
+            let _ = fs::remove_file(&part);
+            return Err(e).with_context(|| format!("не удалось скачать {}", f.path));
+        }
+        if full.exists() {
+            fs::remove_file(&full)?;
+        }
+        fs::rename(&part, &full)?;
+        done_bytes += f.size;
+    }
+    progress(Progress::Downloading { done_bytes, total_bytes, file: String::new() });
+    Ok(())
+}
+
+struct HashingWriter<W: Write> {
+    inner: W,
+    hasher: Sha256,
+}
+
+impl<W: Write> Write for HashingWriter<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let n = self.inner.write(buf)?;
+        self.hasher.update(&buf[..n]);
+        Ok(n)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+fn download_one(src: &dyn Source, f: &FileEntry, part: &Path) -> Result<()> {
+    let mut w = HashingWriter { inner: fs::File::create(part)?, hasher: Sha256::new() };
+    src.fetch(&f.path, &mut w)?;
+    w.flush()?;
+    let got = hex(&w.hasher.finalize());
+    if got != f.sha256.to_lowercase() {
+        bail!("контрольная сумма не совпала");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    struct MemSource(HashMap<String, Vec<u8>>);
+    impl Source for MemSource {
+        fn manifest(&self) -> Result<Manifest> {
+            unreachable!()
+        }
+        fn fetch(&self, path: &str, out: &mut dyn Write) -> Result<()> {
+            out.write_all(self.0.get(path).ok_or_else(|| anyhow::anyhow!("нет файла"))?)?;
+            Ok(())
+        }
+    }
+
+    fn entry(path: &str, data: &[u8]) -> FileEntry {
+        FileEntry { path: path.into(), sha256: hex(&Sha256::digest(data)), size: data.len() as u64 }
+    }
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("vrpg-sync-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn globs() {
+        assert!(glob_match("options.txt", "options.txt"));
+        assert!(glob_match("config/*.toml", "config/a.toml"));
+        assert!(!glob_match("config/*.toml", "config/sub/a.toml"));
+        assert!(glob_match("config/**", "config/sub/a.toml"));
+        assert!(glob_match("resourcepacks/", "resourcepacks/x/y.png"));
+        assert!(glob_match("mods/user-?.jar", "mods/user-1.jar"));
+        assert!(!glob_match("mods/user-?.jar", "mods/user-12.jar"));
+    }
+
+    #[test]
+    fn unsafe_paths_rejected() {
+        for p in ["../x", "/etc/passwd", "C:/x", "a/../b", "a//b", "", "./a"] {
+            assert!(safe_rel(p).is_err(), "{p}");
+        }
+        assert!(safe_rel("mods/a.jar").is_ok());
+    }
+
+    #[test]
+    fn plan_and_apply_restore_everything() {
+        let root = tmp("full");
+        let good = b"good-mod".to_vec();
+        let core = b"core".to_vec();
+        let m = Manifest {
+            version: 1,
+            build: "b".into(),
+            revision: "r".into(),
+            managed: vec!["mods".into()],
+            files: vec![entry("mods/good.jar", &good), entry("mods/core.jar", &core), entry("options.txt", b"default")],
+        };
+        let rules = Rules { editable: vec!["options.txt".into(), "mods/user-*.jar".into()], ..Default::default() };
+        fs::create_dir_all(root.join("mods")).unwrap();
+        fs::write(root.join("mods/good.jar"), b"tampered").unwrap(); // изменён
+        fs::write(root.join("mods/cheat.jar"), b"x").unwrap(); // лишний
+        fs::write(root.join("mods/user-extra.jar"), b"mine").unwrap(); // разрешённый свой
+        fs::write(root.join("options.txt"), b"my options").unwrap(); // правка игрока
+        // mods/core.jar отсутствует
+
+        let mut stages = Vec::new();
+        let p = plan(&root, &m, &rules, &mut |s| stages.push(s)).unwrap();
+        assert_eq!(p.restored, 1);
+        assert_eq!(p.kept, 1);
+        assert_eq!(p.delete, vec!["mods/cheat.jar".to_string()]);
+        let names: Vec<_> = p.download.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(names, vec!["mods/good.jar", "mods/core.jar"]);
+        assert!(matches!(stages.last(), Some(Progress::Verifying { done: 3, total: 3 })));
+
+        let src = MemSource(HashMap::from([("mods/good.jar".to_string(), good), ("mods/core.jar".to_string(), core)]));
+        let mut seen = Vec::new();
+        apply(&root, &p, &src, &mut |s| seen.push(s)).unwrap();
+        assert!(matches!(seen.last(), Some(Progress::Downloading { done_bytes: 12, total_bytes: 12, .. })));
+        assert!(!root.join("mods/cheat.jar").exists());
+        assert_eq!(fs::read(root.join("mods/good.jar")).unwrap(), b"good-mod");
+        assert_eq!(fs::read(root.join("options.txt")).unwrap(), b"my options");
+        assert!(root.join("mods/user-extra.jar").exists());
+        // после применения план пуст (это и есть постпроверка)
+        assert!(plan(&root, &m, &rules, &mut |_| {}).unwrap().is_clean());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn bad_hash_from_source_is_rejected_and_nothing_left() {
+        let root = tmp("badhash");
+        let f = entry("mods/a.jar", b"expected");
+        let p = Plan { download: vec![f], ..Default::default() };
+        let src = MemSource(HashMap::from([("mods/a.jar".to_string(), b"substituted".to_vec())]));
+        assert!(apply(&root, &p, &src, &mut |_| {}).is_err());
+        assert!(!root.join("mods/a.jar").exists());
+        assert!(fs::read_dir(root.join("mods")).unwrap().next().is_none(), "остался .part");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn raw_base_for_github() {
+        assert_eq!(
+            HttpSource::raw_base("https://github.com/VOID-SERVERS/VOID-VRPG-Builds.git", "void-vrpg"),
+            "https://raw.githubusercontent.com/VOID-SERVERS/VOID-VRPG-Builds/void-vrpg"
+        );
+    }
+}

@@ -1,10 +1,10 @@
-﻿[package]
+[package]
 name = "vrpg-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-description = "РљРѕРЅСЃРѕР»СЊРЅС‹Р№ РєР»РёРµРЅС‚ Р»Р°СѓРЅС‡РµСЂР° VOID VRPG (РѕС‚Р»Р°РґРєР° Рё РѕСЃРЅРѕРІР° РґР»СЏ РёРЅС‚РµСЂС„РµР№СЃР°)"
+description = "Консольный клиент лаунчера VOID VRPG (отладка и основа для интерфейса)"
 
 [[bin]]
 name = "vrpg"
