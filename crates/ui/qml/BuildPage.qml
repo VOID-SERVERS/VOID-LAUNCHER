@@ -147,6 +147,8 @@ Item {
                         SequentialAnimation on x {
                             running: Game.progress < 0 && root.busy
                             loops: Animation.Infinite
+                            // остановленная анимация оставляет сдвиг: с процентами полоска растёт от левого края
+                            onRunningChanged: if (!running) fill.x = 0
                             NumberAnimation { from: -fill.width; to: fill.parent.width; duration: 1100; easing.type: Easing.InOutQuad }
                         }
                     }
