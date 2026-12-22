@@ -39,6 +39,7 @@ Item {
         switch (phase) {
         case "checking": return qsTr("Проверка файлов")
         case "removing": return qsTr("Удаление лишнего")
+        case "uninstalling": return qsTr("Удаление сборки")
         case "downloading": return qsTr("Докачка файлов")
         case "java": return qsTr("Установка Java")
         case "minecraft": return qsTr("Установка Minecraft")
@@ -162,7 +163,7 @@ Item {
                     }
                     Text {
                         id: stopBtn
-                        visible: root.busy
+                        visible: root.busy && root.phase !== "uninstalling"
                         text: root.phase === "running" ? qsTr("Остановить") : qsTr("Отменить")
                         color: "#ef5b6b"
                         font.pixelSize: 12
@@ -358,6 +359,7 @@ Item {
 
     ContentDialog { id: contentDialog; build: root.build; z: 5 }
     ReportDialog { id: reportDialog; z: 6 }
+    RemoveDialog { id: removeDialog; build: root.build; z: 6 }
     // ---------- Файлы ----------
     Component {
         id: filesTab
@@ -378,6 +380,7 @@ Item {
                     AppButton { text: qsTr("Открыть в проводнике"); onClicked: Game.openDir(root.slug) }
                     AppButton { text: qsTr("Изменить папку"); enabled: !root.busy; onClicked: folderDialog.open() }
                     AppButton { text: qsTr("Проверить целостность"); enabled: !root.busy; onClicked: Game.verify(JSON.stringify(root.build)) }
+                    AppButton { text: qsTr("Удалить сборку"); danger: true; enabled: !root.busy && root.status !== "" && root.status !== "notinstalled"; onClicked: removeDialog.openIt() }
                 }
                 Text {
                     width: parent.width

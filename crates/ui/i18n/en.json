@@ -178,5 +178,11 @@
   "Аккаунт Steam совпадает": "Steam account matches",
   "Аккаунт Steam не совпадает с привязкой": "Steam account differs from the linked one",
   "Лаунчер %1": "Launcher %1",
-  "Звуки": "Sounds"
+  "Звуки": "Sounds",
+  "Удалить сборку «%1»?": "Delete the build “%1”?",
+  "Будут удалены моды, настройки модов и журналы этой сборки. Установить её можно снова.": "The build's mods, mod settings and logs will be deleted. You can install it again.",
+  "Удалить также миры, скриншоты, пакеты и настройки игры": "Also delete worlds, screenshots, packs and game settings",
+  "Удалить сборку": "Delete build",
+  "Удаление сборки": "Deleting the build",
+  "Сборка удалена": "Build deleted"
 }

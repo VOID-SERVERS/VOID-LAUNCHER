@@ -54,6 +54,9 @@ pub mod qobject {
         fn stop(self: Pin<&mut Game>);
 
         #[qinvokable]
+        fn remove(self: Pin<&mut Game>, build_json: &QString, personal: bool);
+
+        #[qinvokable]
         fn check(self: Pin<&mut Game>, build_json: &QString);
 
         #[qinvokable]
@@ -330,6 +333,40 @@ impl qobject::Game {
 
     pub fn verify(self: Pin<&mut Self>, build_json: &QString) {
         self.run(build_json, Action::Verify);
+    }
+
+    pub fn remove(mut self: Pin<&mut Self>, build_json: &QString, personal: bool) {
+        let Some(b) = parse_build(build_json) else { return };
+        if BUSY.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        self.as_mut().set_active_slug(q(&b.slug));
+        self.as_mut().set_message(q(""));
+        self.as_mut().set_error_detail(q(""));
+        self.as_mut().set_phase(q("uninstalling"));
+        self.as_mut().set_progress(-1.0);
+        let qt = self.qt_thread();
+        std::thread::spawn(move || {
+            let r = (|| -> anyhow::Result<()> { vrpg_core::uninstall::uninstall(&Config::load()?.build_dir(&b.slug)?, personal) })();
+            BUSY.store(false, Ordering::SeqCst);
+            let _ = qt.queue(move |mut o| {
+                match r {
+                    Ok(()) => {
+                        o.as_mut().set_message(q("Сборка удалена"));
+                        o.as_mut().set_phase(q("idle"));
+                    }
+                    Err(e) => {
+                        o.as_mut().set_error_detail(q(&format!("{e:#}")));
+                        o.as_mut().set_message(q(&user_message(&e)));
+                        o.as_mut().set_phase(q("error"));
+                    }
+                }
+                o.as_mut().set_progress(0.0);
+            });
+            if let Ok(src) = source_for(&b) {
+                publish_status(&qt, &b.slug, &src);
+            }
+        });
     }
 
     pub fn files(&self, build_json: &QString) -> QString {
