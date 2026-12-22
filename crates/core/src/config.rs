@@ -62,6 +62,9 @@ pub struct UiSettings {
     /// Уведомления Windows (игра закрыта, обновление лаунчера).
     #[serde(default = "default_true")]
     pub notifications: bool,
+    /// Системные звуки Windows при завершении загрузки, ошибке и закрытии игры.
+    #[serde(default = "default_true")]
+    pub sounds: bool,
     /// Настройки игры, общие для всех сборок.
     #[serde(default)]
     pub game: GameDefaults,
@@ -106,7 +109,7 @@ fn default_lang() -> String {
 
 impl Default for UiSettings {
     fn default() -> Self {
-        Self { theme: "dark".into(), accent: "#e6e6e6".into(), window: WindowState::default(), sidebar_collapsed: false, hide_incompatible: false, after_launch: default_after(), lang: default_lang(), privacy_accepted: false, channel: default_channel(), pinned: vec![], hidden: vec![], order: vec![], last_build: String::new(), notifications: true, game: GameDefaults::default(), content_w: 0, content_h: 0 }
+        Self { theme: "dark".into(), accent: "#e6e6e6".into(), window: WindowState::default(), sidebar_collapsed: false, hide_incompatible: false, after_launch: default_after(), lang: default_lang(), privacy_accepted: false, channel: default_channel(), pinned: vec![], hidden: vec![], order: vec![], last_build: String::new(), notifications: true, sounds: true, game: GameDefaults::default(), content_w: 0, content_h: 0 }
     }
 }
 

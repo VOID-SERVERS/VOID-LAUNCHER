@@ -25,6 +25,8 @@ Rectangle {
     property var buildList: []
     property var statuses: { try { return Game.statuses ? JSON.parse(Game.statuses) : {} } catch (e) { return {} } }
 
+    property var extras: { try { return Game.extras ? JSON.parse(Game.extras) : {} } catch (e) { return {} } }
+
     function move(key, delta) {
         var order = buildList.map(function (b) { return b.slug })
         var i = order.indexOf(key), j = i + delta
@@ -177,7 +179,18 @@ Rectangle {
                 radius: 8
                 color: Ui.panel2
                 border.color: Ui.line
-                Text { anchors.centerIn: parent; text: title.charAt(0).toUpperCase(); color: Ui.text; font.pixelSize: 16; font.bold: true }
+                // буква видна, пока обложки нет
+                Text { anchors.centerIn: parent; visible: art.status !== Image.Ready; text: title.charAt(0).toUpperCase(); color: Ui.text; font.pixelSize: 16; font.bold: true }
+                Image {
+                    id: art
+                    anchors.fill: parent
+                    anchors.margins: 3
+                    source: (root.extras[key] && root.extras[key].cover) || ""
+                    fillMode: Image.PreserveAspectCrop
+                    clip: true
+                    asynchronous: true
+                    sourceSize: Qt.size(68, 68)
+                }
                 Rectangle {
                     visible: root.statuses[key] === "update"
                     width: 10

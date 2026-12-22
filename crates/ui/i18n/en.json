@@ -169,5 +169,17 @@
   "Закрыть": "Close",
   "Все файлы в порядке": "All files are fine",
   "Файл возвращён к версии сборки": "The file was reset to the build version",
-  "Загрузка отменена": "Download cancelled"
+  "Загрузка отменена": "Download cancelled",
+  "Что нового": "What's new",
+  "Пока ничего нового": "Nothing new yet",
+  "Состояние": "Status",
+  "Сайт доступен": "The site is reachable",
+  "Нет связи с сайтом": "The site is unreachable",
+  "Состояние серверов неизвестно": "Server status unknown",
+  "Серверы работают, игроков в сети: %1": "Servers are up, players online: %1",
+  "Серверы не отвечают": "Servers are not responding",
+  "Аккаунт Steam совпадает": "Steam account matches",
+  "Аккаунт Steam не совпадает с привязкой": "Steam account differs from the linked one",
+  "Лаунчер %1": "Launcher %1",
+  "Звуки": "Sounds"
 }

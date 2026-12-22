@@ -194,6 +194,7 @@ Flickable {
             title: qsTr("Обновления")
             Toggle { text: qsTr("Получать бета-версии лаунчера"); checked: Ui.channel === "beta"; onToggled: function (on) { Ui.applyChannel(on ? "beta" : "stable"); Launcher.checkUpdate() } }
             Toggle { text: qsTr("Уведомления Windows"); checked: Ui.notifications; onToggled: function (on) { Ui.applyNotifications(on) } }
+            Toggle { text: qsTr("Звуки"); checked: Ui.sounds; onToggled: function (on) { Ui.applySounds(on); if (on) Ui.playSound("done") } }
         }
 
         Card {

@@ -86,6 +86,10 @@ ApplicationWindow {
                 { slug: "creative", title: "Творческий", subtitle: "Void Creative", mcVersion: "26.4.1", loader: "neoforge", java: 25, main: false, description: { ru: "Строительство без ограничений." } }
             ])
             Game.statuses = JSON.stringify({ "void-vrpg": argValue("fakestatus") || "ready", creative: "notinstalled" })
+            if (argValue("fakecover")) {
+                Game.extras = JSON.stringify({ "void-vrpg": { cover: "qrc:/qt/qml/org/voidservers/launcher/assets/void-logo.svg", changes: argValue("fakecover") === "2" ? "0.9.2\n- исправлен вылет при телепорте\n- новые шейдеры в списке" : "" } })
+                Launcher.serverStatus = JSON.stringify({ online: 3, proxyAlive: true })
+            }
             Launcher.newsJson = JSON.stringify([
                 { id: 2, title: { ru: "Сезон 3 стартует в субботу" }, body: { ru: "Новая карта мира, обновлённые профессии и баланс экономики." }, publishedAt: "2026-12-18T10:00:00Z" },
                 { id: 1, title: { ru: "Запуск Void Launcher" }, body: { ru: "Теперь играть можно через лаунчер: быстрый вход и автоматические обновления." }, publishedAt: "2026-12-10T10:00:00Z" }
@@ -140,6 +144,7 @@ ApplicationWindow {
 
     // ----- уведомления Windows (со звуком системы) -----
     property bool ran: false
+    property bool working: false
     property bool notifying: false
     function notify(text) {
         if (!Ui.notifications) return
@@ -156,6 +161,10 @@ ApplicationWindow {
     Connections {
         target: Game
         function onPhaseChanged() {
+            // Звук: ошибка и конец долгой работы. Отмена молчит; если всплывает уведомление, оно звучит само
+            if (Game.phase === "error") { if (!(win.ran && Ui.notifications)) Ui.playSound("error") }
+            else if (Game.phase === "idle" && win.working && !(win.ran && Ui.notifications) && Game.message !== "Загрузка отменена") Ui.playSound("done")
+            win.working = Game.phase !== "idle" && Game.phase !== "error"
             if (Game.phase === "running") { win.ran = true; Ui.reread(); win.afterStart() }
             else if (Game.phase === "idle" || Game.phase === "error") {
                 if (win.ran) win.notify(Game.phase === "error" ? qsTr("Игра остановлена с ошибкой") : qsTr("Игра закрыта"))

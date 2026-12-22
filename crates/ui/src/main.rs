@@ -3,6 +3,7 @@ mod content_state;
 mod i18n;
 mod game_state;
 mod launcher_state;
+mod sound;
 mod ui_state;
 
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QUrl};

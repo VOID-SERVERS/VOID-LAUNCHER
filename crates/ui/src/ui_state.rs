@@ -44,6 +44,7 @@ pub mod qobject {
         #[qproperty(QString, order_json, cxx_name = "orderJson")]
         #[qproperty(QString, last_build, cxx_name = "lastBuild")]
         #[qproperty(bool, notifications)]
+        #[qproperty(bool, sounds)]
         #[qproperty(QString, channel)]
         /// Общие настройки игры: {memoryMb, jvmArgs, width, height, fullscreen}.
         #[qproperty(QString, game_json, cxx_name = "gameJson")]
@@ -86,6 +87,15 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "applyNotifications"]
         fn apply_notifications(self: Pin<&mut Ui>, on: bool);
+
+        #[qinvokable]
+        #[cxx_name = "applySounds"]
+        fn apply_sounds(self: Pin<&mut Ui>, on: bool);
+
+        /// Системный звук: `error` — ошибка, остальное — обычное уведомление. Молчит, если звуки выключены.
+        #[qinvokable]
+        #[cxx_name = "playSound"]
+        fn play_sound(self: &Ui, kind: &QString);
 
         #[qinvokable]
         #[cxx_name = "applyChannel"]
@@ -145,6 +155,7 @@ pub struct UiRust {
     order_json: QString,
     last_build: QString,
     notifications: bool,
+    sounds: bool,
     channel: QString,
     game_json: QString,
     content_w: i32,
@@ -184,6 +195,7 @@ impl Default for UiRust {
             order_json: QString::from("[]"),
             last_build: q(),
             notifications: true,
+            sounds: true,
             channel: QString::from("stable"),
             game_json: QString::from("{}"),
             content_w: 0,
@@ -304,6 +316,17 @@ impl qobject::Ui {
         update_settings(|u| u.notifications = on);
     }
 
+    pub fn apply_sounds(mut self: Pin<&mut Self>, on: bool) {
+        self.as_mut().set_sounds(on);
+        update_settings(|u| u.sounds = on);
+    }
+
+    pub fn play_sound(&self, kind: &QString) {
+        if *self.sounds() {
+            crate::sound::play(kind.to_string() == "error");
+        }
+    }
+
     pub fn apply_channel(mut self: Pin<&mut Self>, channel: &QString) {
         let c = if channel.to_string() == "beta" { "beta" } else { "stable" };
         self.as_mut().set_channel(QString::from(c));
@@ -369,6 +392,7 @@ impl Initialize for qobject::Ui {
         self.as_mut().set_order_json(QString::from(to_json(&cfg.ui.order).as_str()));
         self.as_mut().set_last_build(QString::from(cfg.ui.last_build.as_str()));
         self.as_mut().set_notifications(cfg.ui.notifications);
+        self.as_mut().set_sounds(cfg.ui.sounds);
         self.as_mut().set_channel(QString::from(cfg.ui.channel.as_str()));
         self.as_mut().set_game_json(QString::from(game_to_json(&cfg.ui.game).as_str()));
         self.as_mut().set_content_w(cfg.ui.content_w);

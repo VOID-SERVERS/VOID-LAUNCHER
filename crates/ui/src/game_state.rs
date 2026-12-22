@@ -43,6 +43,8 @@ pub mod qobject {
         #[qproperty(QString, error_detail, cxx_name = "errorDetail")]
         /// Итог отправки отчёта.
         #[qproperty(QString, report_state, cxx_name = "reportState")]
+        /// Оформление сборок: JSON-объект «имя → {cover, changes}».
+        #[qproperty(QString, extras)]
         type Game = super::GameRust;
 
         #[qinvokable]
@@ -119,6 +121,7 @@ pub struct GameRust {
     dirs: QString,
     error_detail: QString,
     report_state: QString,
+    extras: QString,
 }
 
 static STOP: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
@@ -433,6 +436,7 @@ impl qobject::Game {
             // После игры или ошибки статус сборки мог измениться
             if let Ok(src) = source_for(&build) {
                 publish_status(&qt, &build.slug, &src);
+                publish_extras(&qt, &build.slug, &src);
             }
         });
     }
@@ -504,6 +508,18 @@ fn merge_json(old: &str, key: &str, value: &str) -> String {
     let mut map: serde_json::Map<String, serde_json::Value> = serde_json::from_str(old).unwrap_or_default();
     map.insert(key.to_string(), serde_json::Value::String(value.to_string()));
     serde_json::Value::Object(map).to_string()
+}
+
+fn publish_extras(qt: &Qt, slug: &str, src: &dyn Source) {
+    let Ok(dir) = Config::dir() else { return };
+    let extras = vrpg_core::extras::load(src, &dir.join("covers"), slug);
+    let Ok(value) = serde_json::to_value(&extras) else { return };
+    let slug = slug.to_string();
+    let _ = qt.queue(move |mut o| {
+        let mut map: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&o.as_ref().extras().to_string()).unwrap_or_default();
+        map.insert(slug, value);
+        o.as_mut().set_extras(q(&serde_json::Value::Object(map).to_string()));
+    });
 }
 
 fn publish_dir(mut o: Pin<&mut qobject::Game>, slug: &str, dir: &str) {

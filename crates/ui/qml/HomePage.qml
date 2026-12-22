@@ -20,6 +20,21 @@ Item {
         return builds.length > 0 ? builds[0] : null
     }
 
+    property var extras: { try { return Game.extras ? JSON.parse(Game.extras) : {} } catch (e) { return {} } }
+    property var server: { try { return Launcher.serverStatus ? JSON.parse(Launcher.serverStatus) : null } catch (e) { return null } }
+    readonly property var currentExtras: (current && extras[current.slug]) || null
+    readonly property string changes: (currentExtras && currentExtras.changes) || ""
+    // Без списка изменений сборки в «Что нового» показывается свежая новость, и ниже она не повторяется
+    readonly property var latestNews: changes.length === 0 && news.length > 0 ? news[0] : null
+    readonly property var otherNews: latestNews ? news.slice(1) : news
+
+    Timer {
+        interval: 60000
+        repeat: true
+        running: root.visible
+        onTriggered: Launcher.refreshStatus()
+    }
+
     function pick(obj) { return (obj && (obj[lang] || obj.ru)) || "" }
     function dateText(iso) {
         var d = new Date(iso)
@@ -77,15 +92,28 @@ Item {
                         GradientStop { position: 1; color: "transparent" }
                     }
                 }
-                Column {
+                Image {
+                    id: heroArt
                     anchors.left: parent.left
-                    anchors.leftMargin: 26
+                    anchors.leftMargin: 20
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: status === Image.Ready ? 130 : 0
+                    height: 130
+                    source: (root.currentExtras && root.currentExtras.cover) || ""
+                    fillMode: Image.PreserveAspectCrop
+                    clip: true
+                    asynchronous: true
+                    sourceSize: Qt.size(260, 260)
+                }
+                Column {
+                    anchors.left: heroArt.right
+                    anchors.leftMargin: heroArt.width > 0 ? 20 : 6
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: 6
                     Text { text: root.current && root.current.slug === Ui.lastBuild ? qsTr("Последняя сборка") : qsTr("Сборка"); color: Ui.muted; font.pixelSize: 12 }
                     Text { text: root.current ? root.current.title : ""; color: Ui.text; font.pixelSize: 26; font.bold: true }
                     Text {
-                        width: hero.width - 260
+                        width: hero.width - 260 - heroArt.width
                         text: root.current ? (root.pick(root.current.description) || root.current.subtitle) : ""
                         color: Ui.muted
                         font.pixelSize: 13
@@ -137,6 +165,96 @@ Item {
                 font.pixelSize: 13
             }
 
+            Row {
+                id: summary
+                width: parent.width
+                spacing: 12
+                readonly property real half: (width - spacing) / 2
+                readonly property real cardHeight: Math.max(newCol.height, stateCol.height) + 32
+
+                Rectangle {
+                    width: summary.half
+                    height: summary.cardHeight
+                    radius: 12
+                    color: Ui.panel
+                    border.color: Ui.line
+                    Column {
+                        id: newCol
+                        x: 18
+                        y: 16
+                        width: parent.width - 36
+                        spacing: 6
+                        Text { text: qsTr("Что нового"); color: Ui.text; font.pixelSize: 15; font.bold: true }
+                        Text {
+                            width: parent.width
+                            visible: text.length > 0
+                            text: root.latestNews ? root.pick(root.latestNews.title) : ""
+                            textFormat: Text.PlainText
+                            color: Ui.text
+                            font.pixelSize: 13
+                            wrapMode: Text.WordWrap
+                        }
+                        Text {
+                            width: parent.width
+                            text: root.changes || (root.latestNews ? root.pick(root.latestNews.body) : qsTr("Пока ничего нового"))
+                            textFormat: Text.PlainText
+                            color: Ui.muted
+                            font.pixelSize: 13
+                            wrapMode: Text.WordWrap
+                            maximumLineCount: 8
+                            elide: Text.ElideRight
+                        }
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        enabled: !!(root.latestNews && root.latestNews.linkUrl)
+                        cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                        onClicked: Qt.openUrlExternally(root.latestNews.linkUrl)
+                    }
+                }
+
+                Rectangle {
+                    width: summary.half
+                    height: summary.cardHeight
+                    radius: 12
+                    color: Ui.panel
+                    border.color: Ui.line
+                    Column {
+                        id: stateCol
+                        x: 18
+                        y: 16
+                        width: parent.width - 36
+                        spacing: 6
+                        Text { text: qsTr("Состояние"); color: Ui.text; font.pixelSize: 15; font.bold: true }
+                        component State: Row {
+                            property alias text: label.text
+                            property color dot: Ui.muted
+                            spacing: 8
+                            Rectangle { width: 8; height: 8; radius: 4; color: parent.dot; anchors.verticalCenter: parent.verticalCenter }
+                            Text { id: label; color: Ui.muted; font.pixelSize: 13 }
+                        }
+                        State {
+                            dot: Launcher.online ? "#59d499" : "#ef5b6b"
+                            text: Launcher.online ? qsTr("Сайт доступен") : qsTr("Нет связи с сайтом")
+                        }
+                        State {
+                            dot: root.server === null ? Ui.muted : (root.server.proxyAlive ? "#59d499" : "#ef5b6b")
+                            text: root.server === null ? qsTr("Состояние серверов неизвестно") : (root.server.proxyAlive ? qsTr("Серверы работают, игроков в сети: %1").arg(root.server.online) : qsTr("Серверы не отвечают"))
+                        }
+                        State {
+                            readonly property bool same: Launcher.steamId === Ui.steamId
+                            visible: Launcher.steamId.length > 0
+                            dot: same ? "#59d499" : "#ef5b6b"
+                            text: same ? qsTr("Аккаунт Steam совпадает") : qsTr("Аккаунт Steam не совпадает с привязкой")
+                        }
+                        State {
+                            dot: Launcher.updateVersion.length > 0 ? "#f5b042" : "#59d499"
+                            text: qsTr("Лаунчер %1").arg(Ui.version) + (Launcher.updateVersion.length > 0 ? " → " + Launcher.updateVersion : "")
+                        }
+                    }
+                }
+            }
+
             Text { text: qsTr("Новости"); color: Ui.text; font.pixelSize: 16; font.bold: true }
 
             Text {
@@ -147,7 +265,7 @@ Item {
             }
 
             Repeater {
-                model: root.news
+                model: root.otherNews
                 delegate: Rectangle {
                     required property var modelData
                     id: card
