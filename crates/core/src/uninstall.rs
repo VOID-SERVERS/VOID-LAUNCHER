@@ -9,7 +9,7 @@ const PROGRAM: &[&str] =
     &[".vrpg", ".safe-mode", ".cache", ".steamcraft", "mods", "config", "defaultconfigs", "downloads", "logs", "crash-reports", "natives", "launch.json", "steam_appid.txt"];
 
 /// То, что появилось у игрока: удаляется только по его просьбе.
-const PERSONAL: &[&str] = &["saves", "screenshots", "resourcepacks", "shaderpacks", "schematics", "options.txt", "servers.dat", "usercache.json", "command_history.txt"];
+const PERSONAL: &[&str] = &["saves", "screenshots", "resourcepacks", "shaderpacks", "schematics", "options.txt", "servers.dat", "servers.dat_old", "usercache.json", "command_history.txt"];
 
 /// Удаляет сборку из `root`. С `personal` также миры, скриншоты, пакеты и настройки игры.
 pub fn uninstall(root: &Path, personal: bool) -> Result<()> {
