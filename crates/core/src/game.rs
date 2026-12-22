@@ -201,11 +201,26 @@ fn subst(s: &str, root: &Path, steam_id: u64) -> String {
     s.replace("${game_dir}", &root.to_string_lossy()).replace("${steam_id}", &steam_id.to_string())
 }
 
+/// Java на Windows не открывает внутреннее соединение (`Selector`), если путь к временной папке содержит
+/// не-ASCII символы (например, имя пользователя кириллицей): игра падает при запуске. Тогда даём ей другую папку.
+fn socket_dir(windows: bool, temp: &Path, public: Option<PathBuf>) -> Option<PathBuf> {
+    if !windows || temp.to_string_lossy().is_ascii() {
+        return None;
+    }
+    let dir = public?.join("void-launcher").join("tmp");
+    dir.to_string_lossy().is_ascii().then_some(dir)
+}
+
 /// Собирает аргументы Java: память, пользовательские аргументы, профиль, classpath, главный класс, аргументы игры.
 pub fn java_args(root: &Path, p: &Profile, s: &BuildSettings, steam_id: u64) -> Result<Vec<String>> {
     let mut a = Vec::new();
     let mem = if s.memory_mb == 0 { 4096 } else { s.memory_mb.clamp(512, 65536) };
     a.push(format!("-Xmx{mem}M"));
+    if let Some(dir) = socket_dir(cfg!(windows), &std::env::temp_dir(), std::env::var_os("PUBLIC").map(PathBuf::from)) {
+        if std::fs::create_dir_all(&dir).is_ok() {
+            a.push(format!("-Djdk.net.unixdomain.tmpdir={}", dir.display()));
+        }
+    }
     a.extend(s.jvm_args.split_whitespace().map(str::to_string));
     a.extend(p.jvm_args.iter().map(|x| subst(x, root, steam_id)));
     let sep = if cfg!(windows) { ";" } else { ":" };
@@ -342,6 +357,16 @@ pub fn guard(root: &Path, m: &Manifest, rules: &Rules, child: &mut Child, interv
 mod tests {
     use super::*;
     use crate::sync::FileEntry;
+
+    #[test]
+    fn non_ascii_temp_gets_ascii_socket_dir() {
+        let public = Some(PathBuf::from("C:/Users/Public"));
+        let cyrillic = Path::new("C:/Users/Павло/AppData/Local/Temp");
+        assert_eq!(socket_dir(true, cyrillic, public.clone()), Some(PathBuf::from("C:/Users/Public/void-launcher/tmp")));
+        assert_eq!(socket_dir(true, Path::new("C:/Users/pavlo/Temp"), public.clone()), None);
+        assert_eq!(socket_dir(false, cyrillic, public), None);
+        assert_eq!(socket_dir(true, cyrillic, None), None);
+    }
     use sha2::{Digest, Sha256};
     use std::collections::HashMap;
 
