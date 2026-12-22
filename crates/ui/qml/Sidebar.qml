@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 import QtQuick.Controls
 import org.voidservers.launcher
 
@@ -273,7 +274,24 @@ Rectangle {
                 color: Ui.panel2
                 border.color: Ui.line
                 Text { anchors.centerIn: parent; visible: picture.status !== Image.Ready; text: Ui.steamId.length > 0 ? "S" : "?"; color: Ui.muted; font.pixelSize: 13; font.bold: true }
-                Image { id: picture; anchors.fill: parent; anchors.margins: 1; source: Ui.avatar; asynchronous: true }
+                Image { id: picture; anchors.fill: parent; anchors.margins: 1; source: Ui.avatar; asynchronous: true; visible: false }
+                // квадратная картинка Steam обрезается по кругу рамки
+                Item {
+                    id: round
+                    anchors.fill: picture
+                    layer.enabled: true
+                    visible: false
+                    Rectangle { anchors.fill: parent; radius: width / 2 }
+                }
+                MultiEffect {
+                    anchors.fill: picture
+                    source: picture
+                    visible: picture.status === Image.Ready
+                    maskEnabled: true
+                    maskSource: round
+                    maskThresholdMin: 0.5
+                    maskSpreadAtMin: 1.0
+                }
                 Rectangle {
                     width: 9
                     height: 9
@@ -291,7 +309,7 @@ Rectangle {
                 opacity: root.collapsed ? 0 : 1
                 visible: opacity > 0
                 Behavior on opacity { NumberAnimation { duration: 150 } }
-                Text { text: Ui.steamId.length > 0 ? qsTr("Steam %1").arg(Ui.steamId.slice(-6)) : qsTr("Steam не найден"); color: Ui.text; font.pixelSize: 12 }
+                Text { text: Ui.steamName.length > 0 ? Ui.steamName : (Ui.steamId.length > 0 ? qsTr("Steam %1").arg(Ui.steamId.slice(-6)) : qsTr("Steam не найден")); textFormat: Text.PlainText; elide: Text.ElideRight; width: Math.max(0, parent.parent.width - x - parent.x - 8); color: Ui.text; font.pixelSize: 12 }
                 Text { text: Launcher.steamId.length === 0 ? qsTr("проверяем привязку…") : (Launcher.steamId === Ui.steamId ? qsTr("аккаунт совпадает") : qsTr("не совпадает с привязкой")); color: (Launcher.steamId.length > 0 && Launcher.steamId !== Ui.steamId) ? "#ef5b6b" : Ui.muted; font.pixelSize: 11 }
             }
         }

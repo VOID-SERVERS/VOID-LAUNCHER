@@ -198,7 +198,11 @@ pub fn read_profile(root: &Path) -> Result<Profile> {
 }
 
 fn subst(s: &str, root: &Path, steam_id: u64) -> String {
-    s.replace("${game_dir}", &root.to_string_lossy()).replace("${steam_id}", &steam_id.to_string())
+    let s = s.replace("${game_dir}", &root.to_string_lossy()).replace("${steam_id}", &steam_id.to_string());
+    if !s.contains("${player_name}") {
+        return s;
+    }
+    s.replace("${player_name}", &crate::steam::game_nick(crate::steam::persona_name(steam_id).as_deref(), steam_id))
 }
 
 /// Java на Windows не открывает внутреннее соединение (`Selector`), если её временная папка лежит по пути

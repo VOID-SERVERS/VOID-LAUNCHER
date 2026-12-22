@@ -368,8 +368,8 @@ fn profile(dir: &Path, req: &Request, vanilla: &Value, child: Option<&Value>, id
         ("version_type", vanilla["type"].as_str().unwrap_or("release").to_string()),
         ("assets_root", dir.join("assets").to_string_lossy().into_owned()),
         ("assets_index_name", index),
-        // имя и вход даёт Steam (мод SteamCraft), учётной записи Microsoft у лаунчера нет
-        ("auth_player_name", "Player".to_string()),
+        // вход даёт Steam (мод SteamCraft), учётной записи Microsoft нет; ник подставляет запуск из профиля Steam
+        ("auth_player_name", "${player_name}".to_string()),
         ("auth_uuid", "00000000000000000000000000000000".to_string()),
         ("auth_access_token", "0".to_string()),
         ("auth_xuid", "0".to_string()),

@@ -39,6 +39,7 @@ pub mod qobject {
         #[qproperty(QString, hidden_json, cxx_name = "hiddenJson")]
         #[qproperty(QString, version)]
         #[qproperty(QString, steam_id, cxx_name = "steamId")]
+        #[qproperty(QString, steam_name, cxx_name = "steamName")]
         /// Картинка аккаунта Steam (file:///…), пусто — нет.
         #[qproperty(QString, avatar)]
         #[qproperty(QString, order_json, cxx_name = "orderJson")]
@@ -151,6 +152,7 @@ pub struct UiRust {
     hidden_json: QString,
     version: QString,
     steam_id: QString,
+    steam_name: QString,
     avatar: QString,
     order_json: QString,
     last_build: QString,
@@ -191,6 +193,7 @@ impl Default for UiRust {
             hidden_json: QString::from("[]"),
             version: QString::from(env!("CARGO_PKG_VERSION")),
             steam_id: q(),
+            steam_name: q(),
             avatar: q(),
             order_json: QString::from("[]"),
             last_build: q(),
@@ -389,6 +392,8 @@ impl Initialize for qobject::Ui {
         self.as_mut().set_steam_id(QString::from(id.as_str()));
         let avatar = id.parse().ok().and_then(vrpg_core::steam::avatar_path).map(|p| format!("file:///{}", p.to_string_lossy().replace('\\', "/"))).unwrap_or_default();
         self.as_mut().set_avatar(QString::from(avatar.as_str()));
+        let name = id.parse().ok().and_then(vrpg_core::steam::persona_name).unwrap_or_default();
+        self.as_mut().set_steam_name(QString::from(name.as_str()));
         self.as_mut().set_order_json(QString::from(to_json(&cfg.ui.order).as_str()));
         self.as_mut().set_last_build(QString::from(cfg.ui.last_build.as_str()));
         self.as_mut().set_notifications(cfg.ui.notifications);
