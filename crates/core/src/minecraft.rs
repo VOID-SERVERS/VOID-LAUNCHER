@@ -37,14 +37,66 @@ struct Net<'a> {
     stop: &'a AtomicBool,
 }
 
+/// Читает поток кусками и прерывается, как только поднят `stop`: отмена не ждёт конца большого файла.
+pub(crate) fn read_all(r: &mut dyn std::io::Read, stop: &AtomicBool, progress: &mut dyn FnMut(u64)) -> Result<Vec<u8>> {
+    let mut data = Vec::new();
+    let mut buf = vec![0u8; 128 * 1024];
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            bail!(CANCELLED);
+        }
+        let n = r.read(&mut buf)?;
+        if n == 0 {
+            return Ok(data);
+        }
+        data.extend_from_slice(&buf[..n]);
+        progress(data.len() as u64);
+    }
+}
+
+/// Ждёт процесс, убивая его при отмене. Возвращает успех и стандартный вывод.
+fn wait_cancellable(mut cmd: std::process::Command, stop: &AtomicBool) -> Result<(bool, Vec<u8>)> {
+    use std::process::Stdio;
+    if stop.load(Ordering::Relaxed) {
+        bail!(CANCELLED);
+    }
+    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    // каналы читаем в своих потоках, иначе заполненный буфер остановит процесс
+    fn drain(s: Option<impl std::io::Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut v = Vec::new();
+            if let Some(mut s) = s {
+                let _ = s.read_to_end(&mut v);
+            }
+            v
+        })
+    }
+    let out = drain(child.stdout.take());
+    let err = drain(child.stderr.take());
+    let status = loop {
+        if let Some(s) = child.try_wait()? {
+            break s;
+        }
+        if stop.load(Ordering::Relaxed) {
+            let _ = child.kill();
+            let _ = child.wait();
+            // потоки чтения не ждём: дочерние процессы могли унаследовать каналы
+            bail!(CANCELLED);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    };
+    let _ = err.join();
+    Ok((status.success(), out.join().unwrap_or_default()))
+}
+
 fn sha1_hex(b: &[u8]) -> String {
     hex::encode(Sha1::digest(b))
 }
 
 impl Net<'_> {
     fn get_direct(&self, url: &str) -> Result<Vec<u8>> {
-        let r = self.http.get(url).send()?.error_for_status()?;
-        Ok(r.bytes()?.to_vec())
+        let mut r = self.http.get(url).send()?.error_for_status()?;
+        read_all(&mut r, self.stop, &mut |_| {})
     }
 
     fn get(&self, url: &str, sha1: Option<&str>) -> Result<Vec<u8>> {
@@ -61,6 +113,8 @@ impl Net<'_> {
             match self.get_direct(&u) {
                 Ok(b) if sha1.is_none_or(|s| sha1_hex(&b).eq_ignore_ascii_case(s)) => return Ok(b),
                 Ok(_) => last = Some(anyhow::anyhow!("контрольная сумма не совпала")),
+                // при отмене к зеркалу не идём
+                Err(_) if self.stop.load(Ordering::Relaxed) => bail!(CANCELLED),
                 Err(e) => last = Some(e),
             }
         }
@@ -175,15 +229,17 @@ fn install_vanilla(net: &Net, dir: &Path, mc: &str, progress: &mut dyn FnMut(u64
 }
 
 /// Запускает официальный установщик NeoForge для клиента.
-pub fn run_neoforge_installer(java: &Path, installer: &Path, dir: &Path) -> Result<()> {
+pub fn run_neoforge_installer(java: &Path, installer: &Path, dir: &Path, stop: &AtomicBool) -> Result<()> {
     // установщик требует этот файл, как у официального лаунчера
     let profiles = dir.join("launcher_profiles.json");
     if !profiles.exists() {
         std::fs::write(&profiles, "{\"profiles\":{}}")?;
     }
-    let out = std::process::Command::new(java).arg("-jar").arg(installer).arg("--install-client").arg(dir).current_dir(dir).output().context("не удалось запустить установщик NeoForge")?;
-    if !out.status.success() {
-        let text = String::from_utf8_lossy(&out.stdout);
+    let mut cmd = std::process::Command::new(java);
+    cmd.arg("-jar").arg(installer).arg("--install-client").arg(dir).current_dir(dir);
+    let (ok, stdout) = wait_cancellable(cmd, stop).context("не удалось запустить установщик NeoForge")?;
+    if !ok {
+        let text = String::from_utf8_lossy(&stdout);
         let tail: Vec<&str> = text.lines().rev().take(5).collect();
         bail!("установщик NeoForge завершился с ошибкой: {}", tail.into_iter().rev().collect::<Vec<_>>().join(" | "));
     }
@@ -221,12 +277,17 @@ pub fn prepare(
             crate::sync::safe_rel(v)?;
             let id = format!("neoforge-{v}");
             let path = version_json(dir, &id);
-            if !path.is_file() {
+            // установщик пишет описание версии до конца работы: метка отличает прерванную установку от готовой
+            let marker = path.with_file_name(".installing");
+            if !path.is_file() || marker.is_file() {
                 let url = format!("{}/net/neoforged/neoforge/{v}/neoforge-{v}-installer.jar", ep.neoforge_maven);
                 let sha = String::from_utf8(net.get(&format!("{url}.sha1"), None)?).context("хэш установщика повреждён")?;
                 let jar = dir.join("installers").join(format!("neoforge-{v}-installer.jar"));
                 net.file(&url, &jar, sha.trim())?;
+                write(&marker, b"")?;
+                let _ = std::fs::remove_file(&path);
                 installer(&jar, dir)?;
+                std::fs::remove_file(&marker)?;
             }
             let json: Value = serde_json::from_slice(&std::fs::read(&path).with_context(|| format!("установщик не создал {}", path.display()))?)?;
             (Some(json), id)
@@ -362,6 +423,31 @@ mod tests {
     }
 
     #[test]
+    fn stop_interrupts_reading_and_running_process() {
+        let stop = AtomicBool::new(false);
+        let mut endless = std::io::repeat(1);
+        let e = read_all(&mut endless, &stop, &mut |n| {
+            if n > 500_000 {
+                stop.store(true, Ordering::Relaxed)
+            }
+        })
+        .unwrap_err();
+        assert_eq!(e.to_string(), CANCELLED);
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let s = stop.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            s.store(true, Ordering::Relaxed);
+        });
+        let mut cmd = std::process::Command::new(if cfg!(windows) { "ping" } else { "sleep" });
+        cmd.args(if cfg!(windows) { &["-n", "60", "127.0.0.1"][..] } else { &["60"][..] });
+        let t = std::time::Instant::now();
+        assert_eq!(wait_cancellable(cmd, &stop).unwrap_err().to_string(), CANCELLED);
+        assert!(t.elapsed().as_secs() < 10, "процесс не убит");
+    }
+
+    #[test]
     fn installs_and_merges_profile_and_falls_back_to_mirror() {
         let routes = Arc::new(Mutex::new(HashMap::new()));
         let url = serve(routes.clone());
@@ -414,6 +500,14 @@ mod tests {
         std::fs::write(client_jar(&dir, "1.0"), "hacked").unwrap();
         prepare(&dir, &req, &ep, &stop, &fake, &mut |_, _| {}).unwrap();
         assert_eq!(std::fs::read(client_jar(&dir, "1.0")).unwrap(), b"client");
+        // прерванная установка загрузчика повторяется, а не считается готовой
+        std::fs::remove_file(version_json(&dir, "neoforge-2.0")).unwrap();
+        let broken = |_: &Path, d: &Path| -> Result<()> {
+            write(&version_json(d, "neoforge-2.0"), b"{}")?;
+            bail!(CANCELLED)
+        };
+        assert!(prepare(&dir, &req, &ep, &stop, &broken, &mut |_, _| {}).is_err());
+        assert_eq!(prepare(&dir, &req, &ep, &stop, &fake, &mut |_, _| {}).unwrap().main_class, "cpw.Main");
         stop.store(true, Ordering::Relaxed);
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(prepare(&dir, &req, &ep, &stop, &fake, &mut |_, _| {}).is_err());

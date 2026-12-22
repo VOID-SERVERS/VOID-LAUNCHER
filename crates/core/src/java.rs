@@ -1,11 +1,13 @@
 //! Java: если подходящей нет, лаунчер скачивает JRE Eclipse Temurin (Adoptium) в свой каталог `runtimes/<версия>`.
 
+use crate::game::CANCELLED;
 use crate::sync::safe_rel;
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use std::io::{Cursor, Read};
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 const API: &str = "https://api.adoptium.net/v3";
@@ -37,15 +39,18 @@ fn arch_name() -> &'static str {
 
 /// Находит или устанавливает Java нужной версии и возвращает путь к исполняемому файлу.
 /// `progress(готово_байт, всего_байт)` вызывается во время скачивания.
-pub fn ensure_java(major: u32, runtimes: &Path, progress: &mut dyn FnMut(u64, u64)) -> Result<PathBuf> {
+pub fn ensure_java(major: u32, runtimes: &Path, stop: &AtomicBool, progress: &mut dyn FnMut(u64, u64)) -> Result<PathBuf> {
     if let Some(j) = crate::game::find_java(major, runtimes) {
         return Ok(j);
     }
-    install(API, major, runtimes, progress)?;
+    install(API, major, runtimes, stop, progress)?;
     crate::game::find_java(major, runtimes).with_context(|| format!("Java {major} установлена, но не запускается"))
 }
 
-fn install(api: &str, major: u32, runtimes: &Path, progress: &mut dyn FnMut(u64, u64)) -> Result<()> {
+fn install(api: &str, major: u32, runtimes: &Path, stop: &AtomicBool, progress: &mut dyn FnMut(u64, u64)) -> Result<()> {
+    if stop.load(Ordering::Relaxed) {
+        bail!(CANCELLED);
+    }
     let http = reqwest::blocking::Client::builder()
         .user_agent(concat!("vrpg-launcher/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(900))
@@ -57,16 +62,7 @@ fn install(api: &str, major: u32, runtimes: &Path, progress: &mut dyn FnMut(u64,
         bail!("сервер Java вернул небезопасную ссылку");
     }
     let mut r = http.get(&pkg.link).send().context("не удалось скачать Java")?.error_for_status()?;
-    let mut data = Vec::with_capacity(pkg.size as usize);
-    let mut buf = vec![0u8; 128 * 1024];
-    loop {
-        let n = r.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        data.extend_from_slice(&buf[..n]);
-        progress(data.len() as u64, pkg.size);
-    }
+    let data = crate::minecraft::read_all(&mut r, stop, &mut |done| progress(done, pkg.size))?;
     let got: String = Sha256::digest(&data).iter().map(|b| format!("{b:02x}")).collect();
     if !got.eq_ignore_ascii_case(&pkg.checksum) {
         bail!("контрольная сумма Java не совпала, установка отменена");
@@ -75,7 +71,7 @@ fn install(api: &str, major: u32, runtimes: &Path, progress: &mut dyn FnMut(u64,
     let tmp = runtimes.join(format!("{major}.tmp"));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp)?;
-    let res = if pkg.link.ends_with(".zip") { unpack_zip(&data, &tmp) } else { unpack_targz(&data, &tmp) };
+    let res = if pkg.link.ends_with(".zip") { unpack_zip(&data, &tmp, stop) } else { unpack_targz(&data, &tmp, stop) };
     if let Err(e) = res {
         let _ = std::fs::remove_dir_all(&tmp);
         return Err(e);
@@ -92,9 +88,12 @@ fn strip_top(name: &str) -> Option<PathBuf> {
     if rest.is_empty() { None } else { safe_rel(rest).ok() }
 }
 
-fn unpack_zip(data: &[u8], dest: &Path) -> Result<()> {
+fn unpack_zip(data: &[u8], dest: &Path, stop: &AtomicBool) -> Result<()> {
     let mut z = zip::ZipArchive::new(Cursor::new(data)).context("архив Java повреждён")?;
     for i in 0..z.len() {
+        if stop.load(Ordering::Relaxed) {
+            bail!(CANCELLED);
+        }
         let mut f = z.by_index(i)?;
         let Some(rel) = strip_top(f.name()) else { continue };
         let out = dest.join(rel);
@@ -111,9 +110,12 @@ fn unpack_zip(data: &[u8], dest: &Path) -> Result<()> {
     Ok(())
 }
 
-fn unpack_targz(data: &[u8], dest: &Path) -> Result<()> {
+fn unpack_targz(data: &[u8], dest: &Path, stop: &AtomicBool) -> Result<()> {
     let mut ar = tar::Archive::new(flate2::read::GzDecoder::new(data));
     for e in ar.entries()? {
+        if stop.load(Ordering::Relaxed) {
+            bail!(CANCELLED);
+        }
         let mut e = e?;
         let name = e.path()?.to_string_lossy().into_owned();
         let Some(rel) = strip_top(&name) else { continue };
@@ -163,7 +165,9 @@ mod tests {
             w.finish().unwrap();
         }
         let d = tmp("zip");
-        unpack_zip(&buf.into_inner(), &d).unwrap();
+        let zip_bytes = buf.into_inner();
+        assert!(unpack_zip(&zip_bytes, &d, &AtomicBool::new(true)).is_err(), "отмена прерывает распаковку");
+        unpack_zip(&zip_bytes, &d, &AtomicBool::new(false)).unwrap();
         assert_eq!(std::fs::read(d.join("bin").join("java.exe")).unwrap(), b"exe");
         assert!(!d.join("escape.txt").exists() && !d.parent().unwrap().join("escape.txt").exists());
         let _ = std::fs::remove_dir_all(d);
@@ -184,7 +188,7 @@ mod tests {
         let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
         gz.write_all(&tar_buf).unwrap();
         let d = tmp("tgz");
-        unpack_targz(&gz.finish().unwrap(), &d).unwrap();
+        unpack_targz(&gz.finish().unwrap(), &d, &AtomicBool::new(false)).unwrap();
         assert_eq!(std::fs::read(d.join("bin").join("java")).unwrap(), b"exe");
         let _ = std::fs::remove_dir_all(d);
     }

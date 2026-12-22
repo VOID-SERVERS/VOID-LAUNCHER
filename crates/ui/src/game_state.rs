@@ -223,7 +223,7 @@ fn prepare_minecraft(qt: &Qt, b: &Build, java: &std::path::Path, panel: &str, st
     let dir = Config::dir()?.join("minecraft");
     let req = minecraft::Request { mc_version: &b.mc_version, loader: &b.loader, loader_version: &b.loader_version, java_major: b.java_major };
     let mut last = -1.0;
-    minecraft::prepare(&dir, &req, &ep, stop, &|jar, to| minecraft::run_neoforge_installer(java, jar, to), &mut |done, total| {
+    minecraft::prepare(&dir, &req, &ep, stop, &|jar, to| minecraft::run_neoforge_installer(java, jar, to, stop), &mut |done, total| {
         let f = frac(done, total);
         if f - last >= 0.005 || done == total {
             last = f;
@@ -261,7 +261,7 @@ fn run_play(qt: &Qt, b: &Build, stop: &AtomicBool, action: Action) -> anyhow::Re
     let steam_id = steam::active_steam_id()?;
     let prepared = launch::prepare(&client, &token, steam_id)?;
     let runtimes = Config::dir()?.join("runtimes");
-    let java = vrpg_core::java::ensure_java(b.java_major, &runtimes, &mut |d, t| set_phase(qt, "java", frac(d, t), String::new()))
+    let java = vrpg_core::java::ensure_java(b.java_major, &runtimes, stop, &mut |d, t| set_phase(qt, "java", frac(d, t), String::new()))
         .map_err(|e| anyhow::anyhow!("Не удалось подготовить Java {}: {e:#}", b.java_major))?;
     set_phase(qt, "launching", -1.0, String::new());
     // живёт до конца функции: после выхода из игры моды игрока возвращаются
