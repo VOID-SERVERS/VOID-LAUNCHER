@@ -35,6 +35,49 @@ Flickable {
     }
 
     ReportDialog { id: report; parent: root; z: 5 }
+
+    // Подтверждение удаления общих данных
+    Item {
+        id: sharedDialog
+        parent: root
+        anchors.fill: parent
+        z: 5
+        visible: opacity > 0
+        opacity: 0
+        Behavior on opacity { NumberAnimation { duration: 180 } }
+        Rectangle { anchors.fill: parent; color: "#000000"; opacity: 0.55 }
+        MouseArea { anchors.fill: parent; hoverEnabled: true; onClicked: sharedDialog.opacity = 0; onWheel: function (w) { w.accepted = true } }
+        Rectangle {
+            anchors.centerIn: parent
+            width: Math.min(520, parent.width - 48)
+            height: sharedCol.implicitHeight + 44
+            radius: 14
+            color: Ui.panel
+            border.color: Ui.line
+            MouseArea { anchors.fill: parent }
+            Column {
+                id: sharedCol
+                x: 22
+                y: 22
+                width: parent.width - 44
+                spacing: 12
+                Text { text: qsTr("Удалить общие данные?"); color: Ui.text; font.pixelSize: 18; font.bold: true }
+                Text {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    color: Ui.muted
+                    font.pixelSize: 12
+                    text: qsTr("Будут удалены файлы Minecraft и Java, скачанные лаунчером. Сборки, миры и настройки останутся. При следующем запуске всё скачается заново.")
+                }
+                Row {
+                    anchors.right: parent.right
+                    spacing: 10
+                    AppButton { text: qsTr("Отмена"); onClicked: sharedDialog.opacity = 0 }
+                    AppButton { text: qsTr("Удалить"); danger: true; onClicked: { sharedDialog.opacity = 0; Game.clearShared() } }
+                }
+            }
+        }
+    }
     readonly property var hiddenBuilds: {
         var h = []
         try { h = JSON.parse(Ui.hiddenJson) } catch (e) {}
@@ -188,6 +231,23 @@ Flickable {
             Text { text: qsTr("Устройство: %1").arg(Launcher.deviceName()); color: Ui.text; font.pixelSize: 13 }
             Text { text: Launcher.steamId.length > 0 ? qsTr("Привязано к SteamID %1").arg(Launcher.steamId) : qsTr("проверяем привязку…"); color: Ui.muted; font.pixelSize: 13 }
             AppButton { text: qsTr("Отвязать устройство"); danger: true; enabled: Game.phase === "idle" || Game.phase === "error" || Game.phase === ""; onClicked: Launcher.unlink() }
+        }
+
+        Card {
+            id: storage
+            title: qsTr("Общие данные")
+            property int size: Game.sharedSize()
+            readonly property bool idle: Game.phase === "idle" || Game.phase === "error" || Game.phase === ""
+            Connections { target: Game; function onPhaseChanged() { if (storage.idle) storage.size = Game.sharedSize() } }
+            Text {
+                width: parent.width
+                wrapMode: Text.WordWrap
+                color: Ui.muted
+                font.pixelSize: 12
+                text: qsTr("Файлы Minecraft и Java, общие для всех сборок. Сейчас занимают %1 МБ.").arg(storage.size)
+            }
+            AppButton { text: qsTr("Удалить общие данные"); danger: true; enabled: storage.idle && storage.size > 0; onClicked: sharedDialog.opacity = 1 }
+            Text { visible: Game.activeSlug === "" && Game.message.length > 0; width: parent.width; wrapMode: Text.WordWrap; text: qsTr(Game.message); color: Ui.text; font.pixelSize: 12 }
         }
 
         Card {

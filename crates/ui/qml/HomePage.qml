@@ -11,13 +11,17 @@ Item {
     signal openBuild(string slug)
     signal playBuild(var build)
 
-    // Последняя запущенная, иначе основная, иначе первая в списке
+    readonly property var statusMap: { try { return Game.statuses ? JSON.parse(Game.statuses) : {} } catch (e) { return {} } }
+    function installed(b) { return !!b && (statusMap[b.slug] === "ready" || statusMap[b.slug] === "update") }
+    // Последняя запущенная, иначе основная, иначе первая; установленные впереди: кнопка быстрого запуска ведёт в них
     readonly property var current: {
-        for (var k = 0; k < builds.length; k++)
-            if (builds[k].slug === Ui.lastBuild) return builds[k]
-        for (var i = 0; i < builds.length; i++)
-            if (builds[i].main) return builds[i]
-        return builds.length > 0 ? builds[0] : null
+        var ready = builds.filter(installed)
+        var list = ready.length > 0 ? ready : builds
+        for (var k = 0; k < list.length; k++)
+            if (list[k].slug === Ui.lastBuild) return list[k]
+        for (var i = 0; i < list.length; i++)
+            if (list[i].main) return list[i]
+        return list.length > 0 ? list[0] : null
     }
 
     property var extras: { try { return Game.extras ? JSON.parse(Game.extras) : {} } catch (e) { return {} } }
@@ -116,6 +120,7 @@ Item {
                 }
                 Rectangle {
                     id: playBtn
+                    visible: root.installed(root.current)
                     anchors.right: parent.right
                     anchors.rightMargin: 26
                     anchors.verticalCenter: parent.verticalCenter

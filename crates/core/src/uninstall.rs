@@ -39,6 +39,26 @@ pub fn uninstall(root: &Path, personal: bool) -> Result<()> {
     Ok(())
 }
 
+/// Общее для всех сборок: файлы Minecraft, установленная лаунчером Java и обложки. Всё скачивается заново.
+const SHARED: &[&str] = &["minecraft", "runtimes", "covers"];
+
+/// Сколько места занимает общее в каталоге данных лаунчера.
+pub fn shared_size(data: &Path) -> u64 {
+    fn size(path: &Path) -> u64 {
+        let Ok(meta) = std::fs::symlink_metadata(path) else { return 0 };
+        if !meta.is_dir() {
+            return meta.len();
+        }
+        std::fs::read_dir(path).map(|dir| dir.flatten().map(|e| size(&e.path())).sum()).unwrap_or(0)
+    }
+    SHARED.iter().map(|name| size(&data.join(name))).sum()
+}
+
+/// Удаляет общее. Сборки, настройки лаунчера и привязка устройства остаются.
+pub fn clear_shared(data: &Path) -> Result<()> {
+    SHARED.iter().try_for_each(|name| remove(&data.join(name)))
+}
+
 fn remove(path: &Path) -> Result<()> {
     let Ok(meta) = std::fs::symlink_metadata(path) else { return Ok(()) };
     let result = if meta.is_dir() { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) };
@@ -76,6 +96,22 @@ mod tests {
         assert!(!root.join("saves").exists() && !root.join("options.txt").exists());
         assert!(root.join("мои заметки.txt").is_file());
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn clears_only_shared_data() {
+        let data = std::env::temp_dir().join(format!("void-shared-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        for f in ["minecraft/libraries/a.jar", "runtimes/25/bin/java", "instances/b/mods/m.jar", "config.json"] {
+            let p = data.join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "12345").unwrap();
+        }
+        assert_eq!(shared_size(&data), 10);
+        clear_shared(&data).unwrap();
+        assert_eq!(shared_size(&data), 0);
+        assert!(data.join("instances/b/mods/m.jar").is_file() && data.join("config.json").is_file());
+        std::fs::remove_dir_all(&data).unwrap();
     }
 
     #[test]

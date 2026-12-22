@@ -56,6 +56,15 @@ pub mod qobject {
         #[qinvokable]
         fn remove(self: Pin<&mut Game>, build_json: &QString, personal: bool);
 
+        /// Размер общих данных в мегабайтах.
+        #[qinvokable]
+        #[cxx_name = "sharedSize"]
+        fn shared_size(self: &Game) -> i32;
+
+        #[qinvokable]
+        #[cxx_name = "clearShared"]
+        fn clear_shared(self: Pin<&mut Game>);
+
         #[qinvokable]
         fn check(self: Pin<&mut Game>, build_json: &QString);
 
@@ -366,6 +375,41 @@ impl qobject::Game {
             if let Ok(src) = source_for(&b) {
                 publish_status(&qt, &b.slug, &src);
             }
+        });
+    }
+
+    pub fn shared_size(&self) -> i32 {
+        let bytes = Config::dir().map(|d| vrpg_core::uninstall::shared_size(&d)).unwrap_or(0);
+        i32::try_from(bytes / (1024 * 1024)).unwrap_or(i32::MAX)
+    }
+
+    pub fn clear_shared(mut self: Pin<&mut Self>) {
+        if BUSY.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        self.as_mut().set_active_slug(q(""));
+        self.as_mut().set_message(q(""));
+        self.as_mut().set_error_detail(q(""));
+        self.as_mut().set_phase(q("uninstalling"));
+        self.as_mut().set_progress(-1.0);
+        let qt = self.qt_thread();
+        std::thread::spawn(move || {
+            let r = (|| -> anyhow::Result<()> { vrpg_core::uninstall::clear_shared(&Config::dir()?) })();
+            BUSY.store(false, Ordering::SeqCst);
+            let _ = qt.queue(move |mut o| {
+                match r {
+                    Ok(()) => {
+                        o.as_mut().set_message(q("Общие данные удалены"));
+                        o.as_mut().set_phase(q("idle"));
+                    }
+                    Err(e) => {
+                        o.as_mut().set_error_detail(q(&format!("{e:#}")));
+                        o.as_mut().set_message(q(&user_message(&e)));
+                        o.as_mut().set_phase(q("error"));
+                    }
+                }
+                o.as_mut().set_progress(0.0);
+            });
         });
     }
 

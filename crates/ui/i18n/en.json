@@ -184,5 +184,11 @@
   "Удалить также миры, скриншоты, пакеты и настройки игры": "Also delete worlds, screenshots, packs and game settings",
   "Удалить сборку": "Delete build",
   "Удаление сборки": "Deleting the build",
-  "Сборка удалена": "Build deleted"
+  "Сборка удалена": "Build deleted",
+  "Общие данные": "Shared data",
+  "Файлы Minecraft и Java, общие для всех сборок. Сейчас занимают %1 МБ.": "Minecraft and Java files shared by all builds. They take %1 MB now.",
+  "Удалить общие данные": "Delete shared data",
+  "Удалить общие данные?": "Delete shared data?",
+  "Будут удалены файлы Minecraft и Java, скачанные лаунчером. Сборки, миры и настройки останутся. При следующем запуске всё скачается заново.": "Minecraft and Java files downloaded by the launcher will be deleted. Builds, worlds and settings stay. Everything is downloaded again on the next launch.",
+  "Общие данные удалены": "Shared data deleted"
 }
