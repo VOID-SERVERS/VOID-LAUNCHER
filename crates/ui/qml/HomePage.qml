@@ -98,7 +98,7 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     width: 150
                     height: 46
-                    radius: 11
+                    radius: 8
                     scale: playArea.pressed ? 0.97 : 1
                     Behavior on scale { NumberAnimation { duration: 100 } }
                     gradient: Gradient {
@@ -106,7 +106,7 @@ Item {
                         GradientStop { position: 0; color: playArea.containsMouse ? Ui.accentLight : Ui.accent }
                         GradientStop { position: 1; color: Ui.accent2 }
                     }
-                    Text { anchors.centerIn: parent; text: qsTr("Играть"); color: "white"; font.pixelSize: 15; font.bold: true }
+                    Text { anchors.centerIn: parent; text: qsTr("Играть"); color: (Qt.color(Ui.accent).hslLightness > 0.62 ? "#1b1c1e" : "white"); font.pixelSize: 15; font.bold: true }
                     MouseArea {
                         id: playArea
                         anchors.fill: parent

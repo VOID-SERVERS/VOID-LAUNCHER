@@ -69,7 +69,7 @@ Item {
                 GradientStop { position: 1; color: Ui.accent2 }
             }
             Behavior on scale { NumberAnimation { duration: 80 } }
-            Text { anchors.centerIn: parent; text: qsTr("Войти через Steam"); color: "white"; font.pixelSize: 15; font.bold: true }
+            Text { anchors.centerIn: parent; text: qsTr("Войти через Steam"); color: (Qt.color(Ui.accent).hslLightness > 0.62 ? "#1b1c1e" : "white"); font.pixelSize: 15; font.bold: true }
             MouseArea {
                 id: area
                 anchors.fill: parent

@@ -21,7 +21,7 @@ Flickable {
         return builds.filter(function (b) { return h.indexOf(b.slug) >= 0 })
     }
 
-    readonly property var swatches: ["#7c5cff", "#4fd1c5", "#3ecf8e", "#f5b042", "#ef5b6b", "#4a8fe0"]
+    readonly property var swatches: ["#e6e6e6", "#63a1ff", "#59d499", "#f2b45a", "#ff6363", "#a78bfa"]
 
     Column {
         id: col

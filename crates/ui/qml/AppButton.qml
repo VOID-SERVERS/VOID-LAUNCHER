@@ -11,7 +11,7 @@ Rectangle {
 
     implicitWidth: label.implicitWidth + 36
     implicitHeight: 38
-    radius: 10
+    radius: 8
     opacity: enabled ? 1 : 0.45
     scale: area.pressed ? 0.97 : 1
     Behavior on scale { NumberAnimation { duration: 90 } }
@@ -33,7 +33,7 @@ Rectangle {
         id: label
         anchors.centerIn: parent
         text: root.text
-        color: root.primary ? "white" : (root.danger ? "#ef5b6b" : Ui.text)
+        color: root.primary ? (Qt.color(Ui.accent).hslLightness > 0.62 ? "#1b1c1e" : "white") : (root.danger ? "#ef5b6b" : Ui.text)
         font.pixelSize: 14
         font.bold: root.primary
     }
