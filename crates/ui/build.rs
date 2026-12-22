@@ -9,7 +9,6 @@ fn main() {
     let builder = CxxQtBuilder::new_qml_module(QmlModule::new("org.voidservers.launcher").qml_files([
         "qml/main.qml",
         "qml/Icon.qml",
-        "qml/TitleBar.qml",
         "qml/Sidebar.qml",
         "qml/NavItem.qml",
         "qml/HomePage.qml",
@@ -42,6 +41,7 @@ fn main() {
                 cc.flag("/utf-8");
             }
             cc.file("src/translator.cpp");
+            cc.file("src/window_theme.cpp");
         })
     };
 

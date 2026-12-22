@@ -8,8 +8,14 @@ mod ui_state;
 
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QUrl};
 
+unsafe extern "C" {
+    fn vrpg_theme_title_bars();
+}
+
 fn main() {
     let mut app = QGuiApplication::new();
+    // SAFETY: приложение уже создано, функция только подписывается на его события
+    unsafe { vrpg_theme_title_bars() };
     i18n::install();
     i18n::set_language(&vrpg_core::config::Config::load().map(|c| c.ui.lang).unwrap_or_else(|_| "auto".into()));
     let mut engine = QQmlApplicationEngine::new();

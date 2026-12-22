@@ -11,8 +11,8 @@ ApplicationWindow {
     minimumHeight: 580
     visible: true
     title: "Void Launcher"
-    color: "transparent"
-    flags: Qt.Window | Qt.FramelessWindowHint
+    color: Ui.bg
+    // Рамка и заголовок системные: их цвет Qt берёт из темы Windows, скругление даёт сама система
 
     property string page: "home"
     readonly property string lang: Ui.lang === "auto" ? (Qt.locale().name.indexOf("ru") === 0 ? "ru" : "en") : Ui.lang
@@ -40,7 +40,6 @@ ApplicationWindow {
     function pick(obj, l) { return (obj && (obj[l] || obj.ru)) || "" }
     function openBuild(slug) { page = "build:" + slug }
     readonly property bool maximized: visibility === Window.Maximized
-    readonly property int edge: 6
 
     // Для проверки внешнего вида без участия человека: --snapshot=файл.png [--page=settings]
     function argValue(name) {
@@ -228,24 +227,12 @@ ApplicationWindow {
     Rectangle {
         id: frame
         anchors.fill: parent
-        anchors.margins: win.maximized ? 0 : 1
-        radius: win.maximized ? 0 : 12
         color: Ui.bg
-        border.color: Ui.line
-        border.width: win.maximized ? 0 : 1
         clip: true
         Behavior on color { ColorAnimation { duration: 200 } }
 
-        TitleBar {
-            id: titleBar
-            win: win
-            anchors.top: parent.top
-            anchors.left: parent.left
-            anchors.right: parent.right
-        }
-
         WelcomePage {
-            anchors.top: titleBar.bottom
+            anchors.top: parent.top
             anchors.bottom: parent.bottom
             anchors.left: parent.left
             anchors.right: parent.right
@@ -254,7 +241,7 @@ ApplicationWindow {
 
         Row {
             visible: Launcher.linked || win.argValue("forcelinked") !== ""
-            anchors.top: titleBar.bottom
+            anchors.top: parent.top
             anchors.bottom: parent.bottom
             anchors.left: parent.left
             anchors.right: parent.right
@@ -343,7 +330,6 @@ ApplicationWindow {
         z: 100
         visible: !Ui.privacyAccepted || win.argValue("consent") !== ""
         anchors.fill: parent
-        anchors.topMargin: titleBar.height
         color: Qt.rgba(0, 0, 0, 0.72)
         MouseArea { anchors.fill: parent; hoverEnabled: true }
         Rectangle {
@@ -372,31 +358,6 @@ ApplicationWindow {
                     AppButton { text: qsTr("Выйти"); onClicked: Qt.quit() }
                 }
             }
-        }
-    }
-
-    // Края для изменения размера безрамочного окна
-    Repeater {
-        model: [
-            { e: Qt.LeftEdge, l: true, t: false, r: false, b: false, c: Qt.SizeHorCursor },
-            { e: Qt.RightEdge, l: false, t: false, r: true, b: false, c: Qt.SizeHorCursor },
-            { e: Qt.TopEdge, l: false, t: true, r: false, b: false, c: Qt.SizeVerCursor },
-            { e: Qt.BottomEdge, l: false, t: false, r: false, b: true, c: Qt.SizeVerCursor },
-            { e: Qt.LeftEdge | Qt.TopEdge, l: true, t: true, r: false, b: false, c: Qt.SizeFDiagCursor },
-            { e: Qt.RightEdge | Qt.BottomEdge, l: false, t: false, r: true, b: true, c: Qt.SizeFDiagCursor },
-            { e: Qt.RightEdge | Qt.TopEdge, l: false, t: true, r: true, b: false, c: Qt.SizeBDiagCursor },
-            { e: Qt.LeftEdge | Qt.BottomEdge, l: true, t: false, r: false, b: true, c: Qt.SizeBDiagCursor }
-        ]
-        delegate: MouseArea {
-            required property var modelData
-            enabled: !win.maximized
-            hoverEnabled: true
-            cursorShape: modelData.c
-            x: modelData.l ? 0 : (modelData.r ? win.width - win.edge : win.edge * (modelData.t || modelData.b ? 1 : 0))
-            y: modelData.t ? 0 : (modelData.b ? win.height - win.edge : win.edge * (modelData.l || modelData.r ? 1 : 0))
-            width: (modelData.l || modelData.r) ? win.edge : win.width - win.edge * 2
-            height: (modelData.t || modelData.b) ? win.edge : win.height - win.edge * 2
-            onPressed: win.startSystemResize(modelData.e)
         }
     }
 }
