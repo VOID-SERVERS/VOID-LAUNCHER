@@ -54,6 +54,25 @@ fn active_account_id() -> Result<u32> {
     bail!("Steam не запущен или его registry.vdf не найден")
 }
 
+/// Картинка аккаунта из кэша клиента Steam (без обращения в сеть).
+pub fn avatar_path(steam_id: u64) -> Option<std::path::PathBuf> {
+    let p = steam_dir()?.join("config").join("avatarcache").join(format!("{steam_id}.png"));
+    p.is_file().then_some(p)
+}
+
+#[cfg(windows)]
+fn steam_dir() -> Option<std::path::PathBuf> {
+    use winreg::RegKey;
+    use winreg::enums::HKEY_CURRENT_USER;
+    let key = RegKey::predef(HKEY_CURRENT_USER).open_subkey("Software\\Valve\\Steam").ok()?;
+    key.get_value::<String, _>("SteamPath").ok().map(Into::into)
+}
+
+#[cfg(unix)]
+fn steam_dir() -> Option<std::path::PathBuf> {
+    Some(dirs::home_dir()?.join(".steam/steam"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

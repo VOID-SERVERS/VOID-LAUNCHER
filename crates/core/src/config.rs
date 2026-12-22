@@ -53,6 +53,43 @@ pub struct UiSettings {
     /// Скрытые сборки (их можно вернуть в настройках).
     #[serde(default)]
     pub hidden: Vec<String>,
+    /// Ручной порядок сборок в боковом меню (slug по порядку).
+    #[serde(default)]
+    pub order: Vec<String>,
+    /// Сборка, которую запускали последней (её показывает «Главная»).
+    #[serde(default)]
+    pub last_build: String,
+    /// Уведомления Windows (игра закрыта, обновление лаунчера).
+    #[serde(default = "default_true")]
+    pub notifications: bool,
+    /// Настройки игры, общие для всех сборок.
+    #[serde(default)]
+    pub game: GameDefaults,
+    /// Размер окна «Установить контент»; 0 — по умолчанию.
+    #[serde(default)]
+    pub content_w: i32,
+    #[serde(default)]
+    pub content_h: i32,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// Память, аргументы JVM и окно игры.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct GameDefaults {
+    #[serde(default)]
+    pub memory_mb: u32,
+    #[serde(default)]
+    pub jvm_args: String,
+    /// Размер окна игры; 0 — как решит игра.
+    #[serde(default)]
+    pub width: u32,
+    #[serde(default)]
+    pub height: u32,
+    #[serde(default)]
+    pub fullscreen: bool,
 }
 
 fn default_channel() -> String {
@@ -69,7 +106,7 @@ fn default_lang() -> String {
 
 impl Default for UiSettings {
     fn default() -> Self {
-        Self { theme: "dark".into(), accent: "#e6e6e6".into(), window: WindowState::default(), sidebar_collapsed: false, hide_incompatible: false, after_launch: default_after(), lang: default_lang(), privacy_accepted: false, channel: default_channel(), pinned: vec![], hidden: vec![] }
+        Self { theme: "dark".into(), accent: "#e6e6e6".into(), window: WindowState::default(), sidebar_collapsed: false, hide_incompatible: false, after_launch: default_after(), lang: default_lang(), privacy_accepted: false, channel: default_channel(), pinned: vec![], hidden: vec![], order: vec![], last_build: String::new(), notifications: true, game: GameDefaults::default(), content_w: 0, content_h: 0 }
     }
 }
 
@@ -88,6 +125,21 @@ pub struct BuildSettings {
     /// Запуск без пользовательских модов.
     #[serde(default)]
     pub safe_mode: bool,
+    /// «Персональные настройки сборки»; `None` — старый конфиг: персональные, если что-то уже задано.
+    #[serde(default)]
+    pub own: Option<bool>,
+    #[serde(default)]
+    pub width: u32,
+    #[serde(default)]
+    pub height: u32,
+    #[serde(default)]
+    pub fullscreen: bool,
+}
+
+impl BuildSettings {
+    pub fn is_own(&self) -> bool {
+        self.own.unwrap_or(self.memory_mb > 0 || !self.jvm_args.is_empty())
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -104,8 +156,22 @@ pub struct Config {
 }
 
 impl Config {
+    /// Настройки, с которыми запускается сборка: свои (если включены) или общие.
+    pub fn effective(&self, slug: &str) -> BuildSettings {
+        let mut s = self.builds.get(slug).cloned().unwrap_or_default();
+        if !s.is_own() {
+            let g = &self.ui.game;
+            (s.memory_mb, s.jvm_args, s.width, s.height, s.fullscreen) = (g.memory_mb, g.jvm_args.clone(), g.width, g.height, g.fullscreen);
+        }
+        s
+    }
+
     /// Каталог данных лаунчера: `%APPDATA%\vrpg-launcher` (Windows), `~/.local/share/vrpg-launcher` (Linux).
+    /// Переносимый режим: файл `portable.flag` рядом с программой — всё лежит в `data` рядом с ней.
     pub fn dir() -> Result<PathBuf> {
+        if let Some(d) = std::env::current_exe().ok().and_then(|e| e.parent().and_then(portable_dir)) {
+            return Ok(d);
+        }
         Ok(dirs::data_dir().context("не найден каталог данных пользователя")?.join("vrpg-launcher"))
     }
 
@@ -154,8 +220,34 @@ impl Config {
     }
 }
 
+/// Каталог данных переносимого режима для программы из `exe_dir`.
+fn portable_dir(exe_dir: &Path) -> Option<PathBuf> {
+    exe_dir.join("portable.flag").is_file().then(|| exe_dir.join("data"))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn portable_flag_moves_data_next_to_exe() {
+        let d = std::env::temp_dir().join(format!("void-portable-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        assert_eq!(portable_dir(&d), None);
+        std::fs::write(d.join("portable.flag"), "").unwrap();
+        assert_eq!(portable_dir(&d), Some(d.join("data")));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn effective_settings_prefer_own() {
+        let mut c = Config::default();
+        c.ui.game.memory_mb = 6000;
+        assert_eq!(c.effective("a").memory_mb, 6000);
+        c.builds.insert("a".into(), BuildSettings { memory_mb: 2000, ..Default::default() });
+        assert_eq!(c.effective("a").memory_mb, 2000, "старые настройки сборки остаются своими");
+        c.builds.get_mut("a").unwrap().own = Some(false);
+        assert_eq!(c.effective("a").memory_mb, 6000);
+    }
+
     use super::*;
 
     #[test]

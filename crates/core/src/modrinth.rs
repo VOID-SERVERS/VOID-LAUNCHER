@@ -50,7 +50,7 @@ impl Kind {
 
 /// Маски, которые игрок может менять независимо от сборки: его контент, настройки, сохранения.
 pub fn with_user_areas(mut rules: Rules) -> Rules {
-    for p in ["mods/user_*.jar", "resourcepacks/**", "shaderpacks/**", "saves/**", "screenshots/**", "logs/**", "crash-reports/**", "options.txt", "servers.dat"] {
+    for p in ["mods/user_*.jar", "mods/user_*.jar.disabled", "resourcepacks/**", "shaderpacks/**", "saves/**", "screenshots/**", "logs/**", "crash-reports/**", "options.txt", "servers.dat"] {
         if !rules.editable.iter().any(|e| e == p) {
             rules.editable.push(p.to_string());
         }
@@ -160,6 +160,9 @@ pub struct Installed {
     pub version: String,
     pub kind: Kind,
     pub path: String,
+    /// Выключен игроком (вычисляется по файлу, не хранится).
+    #[serde(default, skip_deserializing)]
+    pub disabled: bool,
 }
 
 pub struct Modrinth {
@@ -250,6 +253,25 @@ impl Modrinth {
         Ok(pick)
     }
 
+    /// Обновления установленного: для каждого проекта с более новой версией — шаг плана установки.
+    /// Выключенные проекты пропускаются, чтобы обновление не включило их обратно.
+    pub fn updates(&self, installed: &[Installed], mc: &str, loader: &str, banned: &[String]) -> Result<Vec<Planned>> {
+        let mut out = Vec::new();
+        for i in installed.iter().filter(|i| !i.disabled) {
+            let Some(v) = self.best_version(i.kind, &i.project_id, mc, loader)? else { continue };
+            if v.version_number == i.version {
+                continue;
+            }
+            let have: HashSet<String> = installed.iter().map(|x| x.project_id.clone()).filter(|id| id != &i.project_id).collect();
+            for step in self.resolve(i.kind, &i.project_id, mc, loader, &have, banned)? {
+                if !out.iter().any(|p: &Planned| p.project_id == step.project_id) {
+                    out.push(step);
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// Строит план установки: выбранный проект и его обязательные зависимости, которых ещё нет.
     pub fn resolve(&self, kind: Kind, project: &str, mc: &str, loader: &str, installed: &HashSet<String>, banned: &[String]) -> Result<Vec<Planned>> {
         let mut out = Vec::new();
@@ -338,7 +360,13 @@ impl Modrinth {
                 std::fs::remove_file(&full)?;
             }
             std::fs::rename(&part, &full)?;
-            record(root, Installed { project_id: p.project_id.clone(), slug: p.slug.clone(), title: p.title.clone(), version: p.version.clone(), kind: p.kind, path: p.path.clone() })?;
+            // обновление: прежний файл проекта с другим именем убираем
+            if let Some(old) = list_installed(root).into_iter().find(|i| i.project_id == p.project_id && i.path != p.path) {
+                let old = root.join(crate::sync::safe_rel(&old.path)?);
+                let _ = std::fs::remove_file(disabled_path(&old));
+                let _ = std::fs::remove_file(old);
+            }
+            record(root, Installed { project_id: p.project_id.clone(), slug: p.slug.clone(), title: p.title.clone(), version: p.version.clone(), kind: p.kind, path: p.path.clone(), disabled: false })?;
             done += p.size;
         }
         progress(total, total, "");
@@ -367,7 +395,29 @@ fn safe_file_name(n: &str) -> Result<String> {
 }
 
 pub fn list_installed(root: &Path) -> Vec<Installed> {
-    std::fs::read_to_string(root.join(CONTENT_FILE)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    let mut list: Vec<Installed> = std::fs::read_to_string(root.join(CONTENT_FILE)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    for i in &mut list {
+        i.disabled = crate::sync::safe_rel(&i.path).map(|r| disabled_path(&root.join(r)).is_file()).unwrap_or(false);
+    }
+    list
+}
+
+fn disabled_path(p: &Path) -> std::path::PathBuf {
+    let mut s = p.as_os_str().to_owned();
+    s.push(".disabled");
+    s.into()
+}
+
+/// Включает или выключает установленный проект, не удаляя файл (`имя.disabled` игра не загружает).
+pub fn set_enabled(root: &Path, project_id: &str, enabled: bool) -> Result<()> {
+    let item = list_installed(root).into_iter().find(|i| i.project_id == project_id).context("проект не установлен")?;
+    let on = root.join(crate::sync::safe_rel(&item.path)?);
+    let off = disabled_path(&on);
+    let (from, to) = if enabled { (&off, &on) } else { (&on, &off) };
+    if from.is_file() {
+        std::fs::rename(from, to).context("не удалось переименовать файл")?;
+    }
+    Ok(())
 }
 
 fn save_list(root: &Path, list: &[Installed]) -> Result<()> {
@@ -389,6 +439,7 @@ pub fn uninstall(root: &Path, project_id: &str) -> Result<()> {
     let mut list = list_installed(root);
     if let Some(i) = list.iter().find(|i| i.project_id == project_id) {
         let full = root.join(crate::sync::safe_rel(&i.path)?);
+        let _ = std::fs::remove_file(disabled_path(&full));
         match std::fs::remove_file(&full) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}

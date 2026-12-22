@@ -197,6 +197,38 @@ impl PanelClient {
         Ok(())
     }
 
+    /// Отзывает токен этого устройства на панели. Панель без такого адреса отвечает 404 — это не ошибка.
+    pub fn unlink(&self, token: &str) -> Result<()> {
+        let r = self.http.post(format!("{}/api/launcher/unlink", self.base)).bearer_auth(token).send().context("панель недоступна")?;
+        if r.status().as_u16() == 404 {
+            return Ok(());
+        }
+        let _: serde_json::Value = parse(r)?;
+        Ok(())
+    }
+
+    /// Отчёт игрока об ошибке (текст и хвост журнала).
+    pub fn report(&self, token: &str, text: &str, log: &str) -> Result<()> {
+        let r = self
+            .http
+            .post(format!("{}/api/launcher/report", self.base))
+            .bearer_auth(token)
+            .json(&serde_json::json!({ "text": text, "log": log, "version": env!("CARGO_PKG_VERSION") }))
+            .send()
+            .context("панель недоступна")?;
+        if r.status().as_u16() == 404 {
+            bail!("сервер пока не принимает отчёты. Скопируйте сведения и отправьте их администрации");
+        }
+        let _: serde_json::Value = parse(r)?;
+        Ok(())
+    }
+
+    /// Ссылка на Discord из публичного конфига панели (`links.discord`), если задана и это https.
+    pub fn discord_url(&self) -> Result<Option<String>> {
+        let v: serde_json::Value = parse(self.http.get(format!("{}/api/launcher/config", self.base)).send().context("панель недоступна")?)?;
+        Ok(v["links"]["discord"].as_str().filter(|s| s.starts_with("https://")).map(str::to_string))
+    }
+
     pub fn launch_key(&self, token: &str) -> Result<LaunchKey> {
         let r = self
             .http

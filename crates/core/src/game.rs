@@ -70,6 +70,7 @@ pub fn update(root: &Path, src: &dyn Source, rules: &Rules, progress: &mut dyn F
         bail!("файлы сборки не совпали с эталоном после обновления");
     }
     write_state(root, &InstallState { revision: m.revision.clone() })?;
+    crate::files::save_manifest(root, &m)?;
     let report = SyncReport { restored: plan.restored, downloaded: plan.download.len(), removed: plan.delete.len() };
     Ok((m, report))
 }
@@ -131,6 +132,49 @@ pub fn restore_user_mods(root: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Источник, который прекращает докачку, как только выставлен флаг отмены.
+struct Cancellable<'a> {
+    inner: &'a dyn Source,
+    stop: &'a AtomicBool,
+}
+
+struct CancelWriter<'a> {
+    out: &'a mut dyn std::io::Write,
+    stop: &'a AtomicBool,
+}
+
+impl std::io::Write for CancelWriter<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self.stop.load(Ordering::Relaxed) {
+            // не Interrupted: io::copy повторяет такие ошибки бесконечно
+            return Err(std::io::Error::other(CANCELLED));
+        }
+        self.out.write(buf)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.out.flush()
+    }
+}
+
+pub const CANCELLED: &str = "отменено";
+
+impl Source for Cancellable<'_> {
+    fn manifest(&self) -> Result<Manifest> {
+        self.inner.manifest()
+    }
+    fn fetch(&self, path: &str, out: &mut dyn std::io::Write) -> Result<()> {
+        if self.stop.load(Ordering::Relaxed) {
+            bail!(CANCELLED);
+        }
+        self.inner.fetch(path, &mut CancelWriter { out, stop: self.stop })
+    }
+}
+
+/// То же, что [`update`], но докачку можно прервать флагом `stop`.
+pub fn update_cancellable(root: &Path, src: &dyn Source, rules: &Rules, progress: &mut dyn FnMut(Progress), stop: &AtomicBool) -> Result<(Manifest, SyncReport)> {
+    update(root, &Cancellable { inner: src, stop }, rules, progress)
+}
+
 /// Профиль запуска из сборки.
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 pub struct Profile {
@@ -143,6 +187,9 @@ pub struct Profile {
     pub jvm_args: Vec<String>,
     #[serde(default, rename = "gameArgs")]
     pub game_args: Vec<String>,
+    /// Пути classpath уже абсолютные: так делает установщик Minecraft, из файла сборки это поле не читается.
+    #[serde(skip)]
+    pub absolute_classpath: bool,
 }
 
 pub fn read_profile(root: &Path) -> Result<Profile> {
@@ -164,12 +211,22 @@ pub fn java_args(root: &Path, p: &Profile, s: &BuildSettings, steam_id: u64) -> 
     let sep = if cfg!(windows) { ";" } else { ":" };
     let mut cp = Vec::new();
     for rel in &p.classpath {
-        cp.push(root.join(sync::safe_rel(rel)?).to_string_lossy().into_owned());
+        if p.absolute_classpath {
+            cp.push(rel.clone());
+        } else {
+            cp.push(root.join(sync::safe_rel(rel)?).to_string_lossy().into_owned());
+        }
     }
     a.push("-cp".into());
     a.push(cp.join(sep));
     a.push(p.main_class.clone());
     a.extend(p.game_args.iter().map(|x| subst(x, root, steam_id)));
+    if s.width > 0 && s.height > 0 {
+        a.extend(["--width".into(), s.width.to_string(), "--height".into(), s.height.to_string()]);
+    }
+    if s.fullscreen {
+        a.push("--fullscreen".into());
+    }
     Ok(a)
 }
 
@@ -212,8 +269,11 @@ pub fn find_java(major: u32, runtimes_dir: &Path) -> Option<PathBuf> {
 
 /// Запускает игру. Ключ и SteamID передаются только в окружении дочернего процесса.
 pub fn start(root: &Path, java: &Path, s: &BuildSettings, prepared: &Prepared) -> Result<Child> {
-    let profile = read_profile(root)?;
-    let args = java_args(root, &profile, s, prepared.steam_id)?;
+    start_profile(root, &read_profile(root)?, java, s, prepared)
+}
+
+pub fn start_profile(root: &Path, profile: &Profile, java: &Path, s: &BuildSettings, prepared: &Prepared) -> Result<Child> {
+    let args = java_args(root, profile, s, prepared.steam_id)?;
     Command::new(java)
         .args(args)
         .current_dir(root)
@@ -362,6 +422,7 @@ mod tests {
             classpath: vec!["libs/a.jar".into(), "libs/b.jar".into()],
             jvm_args: vec!["-Dgame=${game_dir}".into()],
             game_args: vec!["--steam".into(), "${steam_id}".into()],
+            absolute_classpath: false,
         };
         let s = BuildSettings { memory_mb: 6000, jvm_args: "-XX:+UseG1GC -Dx=1".into(), ..Default::default() };
         let a = java_args(&root, &p, &s, 7).unwrap();

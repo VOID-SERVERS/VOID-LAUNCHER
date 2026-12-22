@@ -157,8 +157,9 @@ pub fn glob_match(pattern: &str, path: &str) -> bool {
     rec(&p, &s)
 }
 
-fn is_editable(rules: &Rules, rel: &str) -> bool {
-    rules.editable.iter().any(|p| glob_match(p, rel))
+pub fn is_editable(rules: &Rules, rel: &str) -> bool {
+    // `locked` сильнее `editable`: такой файл всегда приводится к версии сборки
+    rules.editable.iter().any(|p| glob_match(p, rel)) && !rules.locked.iter().any(|p| glob_match(p, rel))
 }
 
 pub fn hash_file(path: &Path) -> Result<String> {
@@ -179,7 +180,7 @@ fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-fn walk(dir: &Path, base: &Path, out: &mut Vec<String>) {
+pub(crate) fn walk(dir: &Path, base: &Path, out: &mut Vec<String>) {
     let Ok(rd) = fs::read_dir(dir) else { return };
     for e in rd.flatten() {
         let p = e.path();
