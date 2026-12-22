@@ -49,6 +49,16 @@ pub mod qobject {
         #[qinvokable]
         fn reload(self: Pin<&mut Content>, build_json: &QString);
 
+        /// Включить или выключить установленный проект.
+        #[qinvokable]
+        #[cxx_name = "setEnabled"]
+        fn set_enabled(self: Pin<&mut Content>, build_json: &QString, project_id: &QString, enabled: bool);
+
+        /// Найти обновления установленного; найденное попадает в `plan` на подтверждение.
+        #[qinvokable]
+        #[cxx_name = "checkUpdates"]
+        fn check_updates(self: Pin<&mut Content>, build_json: &QString);
+
         #[qinvokable]
         fn remove(self: Pin<&mut Content>, build_json: &QString, project_id: &QString);
     }
@@ -180,6 +190,36 @@ impl qobject::Content {
         if let Some(b) = parse_build(build_json) {
             publish_installed(&self.qt_thread(), &b);
         }
+    }
+
+    pub fn set_enabled(mut self: Pin<&mut Self>, build_json: &QString, project_id: &QString, enabled: bool) {
+        let Some(b) = parse_build(build_json) else { return };
+        if let Some(root) = root_of(&b) {
+            if let Err(e) = modrinth::set_enabled(&root, &project_id.to_string(), enabled) {
+                self.as_mut().set_error(q(&format!("{e:#}")));
+            }
+        }
+        publish_installed(&self.qt_thread(), &b);
+    }
+
+    pub fn check_updates(mut self: Pin<&mut Self>, build_json: &QString) {
+        let Some(b) = parse_build(build_json) else { return };
+        self.as_mut().set_resolving(true);
+        self.as_mut().set_error(q(""));
+        self.as_mut().set_plan(q(""));
+        let qt = self.qt_thread();
+        std::thread::spawn(move || {
+            let have = root_of(&b).map(|r| modrinth::list_installed(&r)).unwrap_or_default();
+            let r = Modrinth::new().and_then(|m| m.updates(&have, &b.mc_version, &b.loader, &b.rules.banned_mods));
+            let _ = qt.queue(move |mut o| {
+                o.as_mut().set_resolving(false);
+                match r {
+                    Ok(plan) if plan.is_empty() => o.as_mut().set_error(q("Обновлений нет")),
+                    Ok(plan) => o.as_mut().set_plan(q(&serde_json::to_string(&plan).unwrap_or_default())),
+                    Err(e) => o.as_mut().set_error(q(&format!("{e:#}"))),
+                }
+            });
+        });
     }
 
     pub fn remove(self: Pin<&mut Self>, build_json: &QString, project_id: &QString) {

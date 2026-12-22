@@ -9,9 +9,12 @@ Item {
     property var news: []
     property string lang: "ru"
     signal openBuild(string slug)
+    signal playBuild(var build)
 
-    // Основная сборка, а если её нет — первая в списке
+    // Последняя запущенная, иначе основная, иначе первая в списке
     readonly property var current: {
+        for (var k = 0; k < builds.length; k++)
+            if (builds[k].slug === Ui.lastBuild) return builds[k]
         for (var i = 0; i < builds.length; i++)
             if (builds[i].main) return builds[i]
         return builds.length > 0 ? builds[0] : null
@@ -79,7 +82,7 @@ Item {
                     anchors.leftMargin: 26
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: 6
-                    Text { text: qsTr("Последняя сборка"); color: Ui.muted; font.pixelSize: 12 }
+                    Text { text: root.current && root.current.slug === Ui.lastBuild ? qsTr("Последняя сборка") : qsTr("Сборка"); color: Ui.muted; font.pixelSize: 12 }
                     Text { text: root.current ? root.current.title : ""; color: Ui.text; font.pixelSize: 26; font.bold: true }
                     Text {
                         width: hero.width - 260
@@ -112,9 +115,18 @@ Item {
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: root.openBuild(root.current.slug)
+                        onClicked: root.playBuild(root.current)
                     }
                 }
+            }
+
+            // Быстрые ссылки
+            Row {
+                spacing: 10
+                visible: Launcher.siteUrl.length > 0
+                AppButton { text: qsTr("Сайт и личный кабинет"); onClicked: Qt.openUrlExternally(Launcher.siteUrl + "/") }
+                AppButton { visible: Launcher.discordUrl.length > 0; text: "Discord"; onClicked: Qt.openUrlExternally(Launcher.discordUrl) }
+                AppButton { text: qsTr("Конфиденциальность"); onClicked: Qt.openUrlExternally(Launcher.siteUrl + "/privacy") }
             }
 
             // Пока список сборок не получен
@@ -159,6 +171,15 @@ Item {
                         y: 16
                         width: parent.width - 36
                         spacing: 5
+                        Image {
+                            width: parent.width
+                            height: visible ? 140 : 0
+                            visible: status === Image.Ready
+                            source: (modelData.imageUrl || "").indexOf("https://") === 0 ? modelData.imageUrl : ""
+                            fillMode: Image.PreserveAspectCrop
+                            clip: true
+                            asynchronous: true
+                        }
                         Row {
                             spacing: 10
                             Text { text: root.pick(modelData.title); color: Ui.text; font.pixelSize: 15; font.bold: true }

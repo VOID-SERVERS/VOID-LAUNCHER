@@ -8,6 +8,7 @@ Item {
     property var build: null
     property bool locked: false
     signal install()
+    signal showPlan()
 
     readonly property var items: { try { return Content.installed ? JSON.parse(Content.installed) : [] } catch (e) { return [] } }
     function kindName(k) { return k === "mod" ? qsTr("Мод") : (k === "resourcepack" ? qsTr("Ресурспак") : qsTr("Шейдер")) }
@@ -18,6 +19,11 @@ Item {
         id: bar
         spacing: 12
         AppButton { text: qsTr("Установить контент"); primary: true; enabled: !root.locked; onClicked: root.install() }
+        AppButton {
+            text: qsTr("Проверить обновления")
+            enabled: !root.locked && !Content.resolving && root.items.length > 0
+            onClicked: { Content.checkUpdates(JSON.stringify(root.build)); root.showPlan() }
+        }
         Text {
             visible: root.locked
             anchors.verticalCenter: parent.verticalCenter
@@ -48,9 +54,18 @@ Item {
                 x: 14
                 anchors.verticalCenter: parent.verticalCenter
                 Text { text: modelData.title; color: Ui.text; font.pixelSize: 14; font.bold: true }
-                Text { text: root.kindName(modelData.kind) + "  ·  " + modelData.version; color: Ui.muted; font.pixelSize: 11 }
+                Text { text: root.kindName(modelData.kind) + "  ·  " + modelData.version + (modelData.disabled ? "  ·  " + qsTr("выключен") : ""); color: Ui.muted; font.pixelSize: 11 }
+            }
+            Toggle {
+                anchors.right: removeBtn.left
+                anchors.rightMargin: 16
+                anchors.verticalCenter: parent.verticalCenter
+                enabled: !root.locked
+                checked: !modelData.disabled
+                onToggled: function (on) { Content.setEnabled(JSON.stringify(root.build), modelData.project_id, on) }
             }
             AppButton {
+                id: removeBtn
                 anchors.right: parent.right
                 anchors.rightMargin: 8
                 anchors.verticalCenter: parent.verticalCenter

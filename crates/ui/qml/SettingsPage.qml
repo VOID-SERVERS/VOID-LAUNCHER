@@ -15,6 +15,26 @@ Flickable {
     }
 
     property var builds: []
+
+    component Card: Rectangle {
+        property string title: ""
+        default property alias content: inner.data
+        width: parent.width
+        height: inner.height + 28
+        radius: 12
+        color: Ui.panel
+        border.color: Ui.line
+        Column {
+            id: inner
+            x: 16
+            y: 14
+            width: parent.width - 32
+            spacing: 10
+            Text { text: title; color: Ui.text; font.pixelSize: 15; font.bold: true }
+        }
+    }
+
+    ReportDialog { id: report; parent: root; z: 5 }
     readonly property var hiddenBuilds: {
         var h = []
         try { h = JSON.parse(Ui.hiddenJson) } catch (e) {}
@@ -139,6 +159,71 @@ Flickable {
             }
         }
 
+        // Игра: общие настройки для всех сборок без персональных
+        Card {
+            id: gameCard
+            title: qsTr("Игра")
+            property var g: JSON.parse(Ui.gameJson)
+            property bool full: g.fullscreen === true
+            function save() {
+                Ui.applyGame(JSON.stringify({ memoryMb: parseInt(mem.text) || 0, jvmArgs: jvm.text,
+                    width: parseInt(winW.text) || 0, height: parseInt(winH.text) || 0, fullscreen: full }))
+            }
+            Text { text: qsTr("Память Java, МБ (пусто — автоматически)"); color: Ui.muted; font.pixelSize: 12 }
+            Field { id: mem; width: 220; text: gameCard.g.memoryMb > 0 ? gameCard.g.memoryMb : ""; placeholderText: "4096"; validator: IntValidator { bottom: 512; top: 65536 } onEditingFinished: gameCard.save() }
+            Text { text: qsTr("Дополнительные аргументы JVM"); color: Ui.muted; font.pixelSize: 12 }
+            Field { id: jvm; width: parent.width; text: gameCard.g.jvmArgs || ""; onEditingFinished: gameCard.save() }
+            Text { text: qsTr("Разрешение окна игры (пусто — как решит игра)"); color: Ui.muted; font.pixelSize: 12 }
+            Row {
+                spacing: 8
+                Field { id: winW; width: 100; text: gameCard.g.width > 0 ? gameCard.g.width : ""; placeholderText: "1280"; validator: IntValidator { bottom: 0; top: 16384 } onEditingFinished: gameCard.save() }
+                Text { text: "×"; color: Ui.muted; anchors.verticalCenter: parent.verticalCenter }
+                Field { id: winH; width: 100; text: gameCard.g.height > 0 ? gameCard.g.height : ""; placeholderText: "720"; validator: IntValidator { bottom: 0; top: 16384 } onEditingFinished: gameCard.save() }
+            }
+            Toggle { text: qsTr("Полный экран"); checked: gameCard.full; onToggled: function (on) { gameCard.full = on; gameCard.save() } }
+        }
+
+        Card {
+            title: qsTr("Аккаунт и устройство")
+            Text { text: qsTr("Устройство: %1").arg(Launcher.deviceName()); color: Ui.text; font.pixelSize: 13 }
+            Text { text: Launcher.steamId.length > 0 ? qsTr("Привязано к SteamID %1").arg(Launcher.steamId) : qsTr("проверяем привязку…"); color: Ui.muted; font.pixelSize: 13 }
+            AppButton { text: qsTr("Отвязать устройство"); danger: true; enabled: Game.phase === "idle" || Game.phase === "error" || Game.phase === ""; onClicked: Launcher.unlink() }
+        }
+
+        Card {
+            title: qsTr("Обновления")
+            Toggle { text: qsTr("Получать бета-версии лаунчера"); checked: Ui.channel === "beta"; onToggled: function (on) { Ui.applyChannel(on ? "beta" : "stable"); Launcher.checkUpdate() } }
+            Toggle { text: qsTr("Уведомления Windows"); checked: Ui.notifications; onToggled: function (on) { Ui.applyNotifications(on) } }
+        }
+
+        Card {
+            id: privacy
+            title: qsTr("Приватность")
+            property var sent: []
+            property bool open: false
+            function kindName(k) { return ({ link: qsTr("привязка устройства"), launch: qsTr("запуск игры"), guard_stop: qsTr("остановка защитой"), report: qsTr("отчёт") })[k] || k }
+            Text {
+                width: parent.width
+                wrapMode: Text.WordWrap
+                color: Ui.muted
+                font.pixelSize: 12
+                text: qsTr("При привязке уходит имя устройства, при запуске — название сборки. Клиентский мод при входе на сервер отправляет отпечаток железа и список хэшей модов, а Steam подтверждает ваш SteamID.")
+            }
+            AppButton { text: privacy.open ? qsTr("Скрыть отправленное") : qsTr("Что отправлено с этого компьютера"); onClicked: { privacy.sent = JSON.parse(Launcher.sentData()); privacy.open = !privacy.open } }
+            Text { visible: privacy.open && privacy.sent.length === 0; text: qsTr("Пока ничего"); color: Ui.muted; font.pixelSize: 12 }
+            Repeater {
+                model: privacy.open ? privacy.sent.slice(0, 50) : []
+                delegate: Text {
+                    required property var modelData
+                    width: parent.width
+                    elide: Text.ElideRight
+                    color: Ui.text
+                    font.pixelSize: 12
+                    text: new Date(modelData.at * 1000).toLocaleString(Qt.locale(), Locale.ShortFormat) + "  ·  " + privacy.kindName(modelData.kind) + "  ·  " + modelData.detail
+                }
+            }
+        }
+
         // Скрытые сборки: вернуть в список
         Rectangle {
             visible: root.hiddenBuilds.length > 0
@@ -247,6 +332,11 @@ Flickable {
                 }
             }
         }
-        Text { text: "Void Launcher " + Ui.version; color: Ui.muted; font.pixelSize: 12 }
+        Card {
+            title: qsTr("О программе")
+            Text { text: "Void Launcher " + Ui.version; color: Ui.text; font.pixelSize: 13 }
+            Text { visible: Launcher.siteUrl.length > 0; text: Launcher.siteUrl; color: Ui.muted; font.pixelSize: 12 }
+            AppButton { text: qsTr("Отправить отчёт"); onClicked: report.openIt() }
+        }
     }
 }

@@ -23,6 +23,16 @@ Rectangle {
 
     // Список сборок приходит из панели (массив объектов с slug, title, subtitle)
     property var buildList: []
+    property var statuses: { try { return Game.statuses ? JSON.parse(Game.statuses) : {} } catch (e) { return {} } }
+
+    function move(key, delta) {
+        var order = buildList.map(function (b) { return b.slug })
+        var i = order.indexOf(key), j = i + delta
+        if (i < 0 || j < 0 || j >= order.length) return
+        order.splice(i, 1)
+        order.splice(j, 0, key)
+        Ui.saveOrder(JSON.stringify(order))
+    }
 
     Column {
         id: top
@@ -165,10 +175,18 @@ Rectangle {
                 width: 34
                 height: 34
                 radius: 8
-                gradient: Gradient {
-                    orientation: Gradient.Horizontal
-                    GradientStop { position: 0; color: Ui.accent }
-                    GradientStop { position: 1; color: Ui.accent2 }
+                color: Ui.panel2
+                border.color: Ui.line
+                Text { anchors.centerIn: parent; text: title.charAt(0).toUpperCase(); color: Ui.text; font.pixelSize: 16; font.bold: true }
+                Rectangle {
+                    visible: root.statuses[key] === "update"
+                    width: 10
+                    height: 10
+                    radius: 5
+                    color: "#f5b042"
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: -3
                 }
             }
             Column {
@@ -196,6 +214,8 @@ Rectangle {
                 id: menu
                 readonly property bool pinned: Ui.pinnedJson.indexOf('"' + key + '"') >= 0
                 MenuItem { text: menu.pinned ? qsTr("Открепить") : qsTr("Закрепить"); onTriggered: Ui.togglePinned(key) }
+                MenuItem { text: qsTr("Выше"); onTriggered: root.move(key, -1) }
+                MenuItem { text: qsTr("Ниже"); onTriggered: root.move(key, 1) }
                 MenuItem { text: qsTr("Скрыть"); onTriggered: Ui.toggleHidden(key) }
             }
             Text {
@@ -239,7 +259,17 @@ Rectangle {
                 radius: 16
                 color: Ui.panel2
                 border.color: Ui.line
-                Text { anchors.centerIn: parent; text: Ui.steamId.length > 0 ? "S" : "?"; color: Ui.muted; font.pixelSize: 13; font.bold: true }
+                Text { anchors.centerIn: parent; visible: picture.status !== Image.Ready; text: Ui.steamId.length > 0 ? "S" : "?"; color: Ui.muted; font.pixelSize: 13; font.bold: true }
+                Image { id: picture; anchors.fill: parent; anchors.margins: 1; source: Ui.avatar; asynchronous: true }
+                Rectangle {
+                    width: 9
+                    height: 9
+                    radius: 5
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    color: Launcher.online ? "#59d499" : "#ef5b6b"
+                    border.color: Ui.panel
+                }
             }
             Column {
                 anchors.left: avatar.right
@@ -251,6 +281,12 @@ Rectangle {
                 Text { text: Ui.steamId.length > 0 ? qsTr("Steam %1").arg(Ui.steamId.slice(-6)) : qsTr("Steam не найден"); color: Ui.text; font.pixelSize: 12 }
                 Text { text: Launcher.steamId.length === 0 ? qsTr("проверяем привязку…") : (Launcher.steamId === Ui.steamId ? qsTr("аккаунт совпадает") : qsTr("не совпадает с привязкой")); color: (Launcher.steamId.length > 0 && Launcher.steamId !== Ui.steamId) ? "#ef5b6b" : Ui.muted; font.pixelSize: 11 }
             }
+        }
+        Text {
+            visible: !root.collapsed
+            text: (Launcher.online ? qsTr("в сети") : qsTr("нет связи")) + "  ·  v" + Ui.version
+            color: Ui.muted
+            font.pixelSize: 10
         }
     }
 }

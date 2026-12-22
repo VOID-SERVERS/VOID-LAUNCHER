@@ -56,7 +56,8 @@ pub fn list(root: &Path, rules: &Rules) -> Vec<FileRow> {
             }
         }
     }
-    rows.sort_by(|a, b| a.path.cmp(&b.path));
+    // по группам: иначе файлы из корня разрывали бы каталоги
+    rows.sort_by(|a, b| (&a.category, &a.path).cmp(&(&b.category, &b.path)));
     rows.dedup_by(|a, b| a.path == b.path);
     rows
 }

@@ -20,6 +20,9 @@ fn main() {
         "qml/ContentTab.qml",
         "qml/ContentDialog.qml",
         "qml/LogWindow.qml",
+        "qml/Toggle.qml",
+        "qml/Field.qml",
+        "qml/ReportDialog.qml",
     ]))
     .qrc_resources([
         "assets/void-logo.svg",

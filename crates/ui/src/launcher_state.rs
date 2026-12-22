@@ -39,6 +39,12 @@ pub mod qobject {
         #[qproperty(QString, update_version, cxx_name = "updateVersion")]
         /// Идёт загрузка обновления.
         #[qproperty(bool, updating)]
+        /// Последнее обращение к панели удалось.
+        #[qproperty(bool, online)]
+        /// Адрес сайта (панели) для быстрых ссылок.
+        #[qproperty(QString, site_url, cxx_name = "siteUrl")]
+        /// Ссылка на Discord из конфига панели (пусто, если не задана).
+        #[qproperty(QString, discord_url, cxx_name = "discordUrl")]
         type Launcher = super::LauncherRust;
 
         #[qinvokable]
@@ -62,6 +68,15 @@ pub mod qobject {
 
         #[qinvokable]
         fn unlink(self: Pin<&mut Launcher>);
+
+        /// Что лаунчер отправлял на сервер: JSON-массив {at, kind, detail}.
+        #[qinvokable]
+        #[cxx_name = "sentData"]
+        fn sent_data(self: &Launcher) -> QString;
+
+        #[qinvokable]
+        #[cxx_name = "deviceName"]
+        fn device_name(self: &Launcher) -> QString;
     }
 
     impl cxx_qt::Threading for Launcher {}
@@ -84,6 +99,9 @@ pub struct LauncherRust {
     refreshing: bool,
     update_version: QString,
     updating: bool,
+    online: bool,
+    site_url: QString,
+    discord_url: QString,
 }
 
 /// Найденное обновление, которое ждёт установки.
@@ -121,6 +139,7 @@ fn run_link(qt: cxx_qt::CxxQtThread<qobject::Launcher>, cancel: Arc<AtomicBool>)
     let code = server.wait_for_code_cancellable(LINK_TIMEOUT, &cancel)?;
     let linked = client.exchange(&code, &vrpg_core::device_name())?;
     OsTokenStore::new()?.save(&linked.token)?;
+    vrpg_core::outbox::record("link", &vrpg_core::device_name());
     let steam = linked.steam_id.clone();
     let _ = qt.queue(move |mut o| {
         o.as_mut().set_steam_id(q(&steam));
@@ -134,6 +153,13 @@ fn run_link(qt: cxx_qt::CxxQtThread<qobject::Launcher>, cancel: Arc<AtomicBool>)
 /// Загружает сборки и новости и отдаёт их в поток Qt. Сеть недоступна — остаются прежние данные.
 fn fetch_lists(qt: cxx_qt::CxxQtThread<qobject::Launcher>) {
     std::thread::spawn(move || {
+        if let Ok(url) = Config::load().and_then(|c| c.panel_url()) {
+            let discord = PanelClient::new(&url).and_then(|c| c.discord_url()).ok().flatten().unwrap_or_default();
+            let _ = qt.queue(move |mut o| {
+                o.as_mut().set_site_url(q(url.trim_end_matches('/')));
+                o.as_mut().set_discord_url(q(&discord));
+            });
+        }
         let result = (|| -> anyhow::Result<(String, String)> {
             let token = OsTokenStore::new()?.load()?.ok_or_else(|| anyhow::anyhow!("устройство не привязано"))?;
             let client = PanelClient::new(&Config::load()?.panel_url()?)?;
@@ -143,6 +169,8 @@ fn fetch_lists(qt: cxx_qt::CxxQtThread<qobject::Launcher>) {
         })();
         let _ = qt.queue(move |mut o| {
             o.as_mut().set_refreshing(false);
+            // ответ панели с ошибкой — тоже связь есть
+            o.as_mut().set_online(result.as_ref().map(|_| true).unwrap_or_else(|e| e.downcast_ref::<PanelError>().is_some()));
             match result {
                 Ok((b, n)) => {
                     o.as_mut().set_builds_json(q(&b));
@@ -240,8 +268,24 @@ impl qobject::Launcher {
         }
     }
 
+    pub fn sent_data(&self) -> QString {
+        let mut list = vrpg_core::outbox::read();
+        list.reverse();
+        q(&serde_json::to_string(&list).unwrap_or_else(|_| "[]".into()))
+    }
+
+    pub fn device_name(&self) -> QString {
+        q(&vrpg_core::device_name())
+    }
+
     pub fn unlink(mut self: Pin<&mut Self>) {
         if let Ok(store) = OsTokenStore::new() {
+            // сначала отзываем токен на панели; без сети устройство всё равно отвязывается здесь
+            if let (Ok(Some(token)), Ok(url)) = (store.load(), Config::load().and_then(|c| c.panel_url())) {
+                std::thread::spawn(move || {
+                    let _ = PanelClient::new(&url).and_then(|c| c.unlink(&token));
+                });
+            }
             let _ = store.clear();
         }
         self.as_mut().set_steam_id(q(""));

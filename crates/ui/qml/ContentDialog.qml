@@ -25,6 +25,7 @@ Item {
         Content.clearPlan()
         Content.search(JSON.stringify(build), kind, query.text, 0)
     }
+    function openPlan() { opacity = 1 }
     function closeIt() { if (!Content.installing) opacity = 0 }
     function doSearch() { Content.search(JSON.stringify(build), kind, query.text, 0) }
     function sizeText(n) { return n > 1048576 ? (n / 1048576).toFixed(1) + " " + qsTr("МБ") : Math.max(1, Math.round(n / 1024)) + " " + qsTr("КБ") }
@@ -35,13 +36,38 @@ Item {
     Rectangle {
         id: card
         anchors.centerIn: parent
-        width: Math.min(760, parent.width - 48)
-        height: Math.min(560, parent.height - 40)
+        width: Math.max(480, Math.min(Ui.contentW > 0 ? Ui.contentW : 760, parent.width - 48))
+        height: Math.max(360, Math.min(Ui.contentH > 0 ? Ui.contentH : 560, parent.height - 40))
         radius: 14
         color: Ui.panel
         border.color: Ui.line
         scale: 0.95 + 0.05 * root.opacity
         MouseArea { anchors.fill: parent }
+
+        // уголок изменения размера; окно растёт из центра, поэтому смещение удваивается
+        Text {
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.margins: 6
+            text: "◢"
+            color: Ui.muted
+            font.pixelSize: 11
+            z: 3
+            MouseArea {
+                anchors.fill: parent
+                anchors.margins: -6
+                cursorShape: Qt.SizeFDiagCursor
+                property point start
+                property size from
+                onPressed: function (m) { start = mapToItem(root, m.x, m.y); from = Qt.size(card.width, card.height) }
+                onPositionChanged: function (m) {
+                    var p = mapToItem(root, m.x, m.y)
+                    Ui.contentW = Math.round(from.width + 2 * (p.x - start.x))
+                    Ui.contentH = Math.round(from.height + 2 * (p.y - start.y))
+                }
+                onReleased: Ui.saveContentSize(card.width, card.height)
+            }
+        }
 
         Item {
             id: top

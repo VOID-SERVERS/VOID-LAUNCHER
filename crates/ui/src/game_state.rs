@@ -10,7 +10,7 @@ use vrpg_core::config::Config;
 use vrpg_core::game::{self, BuildStatus, GuardOutcome};
 use vrpg_core::store::{OsTokenStore, TokenStore};
 use vrpg_core::sync::{HttpSource, Progress, Source};
-use vrpg_core::{launch, steam};
+use vrpg_core::{launch, minecraft, outbox, steam};
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -39,6 +39,10 @@ pub mod qobject {
         #[qproperty(QString, statuses)]
         /// Каталоги игры по сборкам: JSON-объект «имя → путь».
         #[qproperty(QString, dirs)]
+        /// Техническая причина последней ошибки («Подробности»).
+        #[qproperty(QString, error_detail, cxx_name = "errorDetail")]
+        /// Итог отправки отчёта.
+        #[qproperty(QString, report_state, cxx_name = "reportState")]
         type Game = super::GameRust;
 
         #[qinvokable]
@@ -62,7 +66,29 @@ pub mod qobject {
         #[cxx_name = "openDir"]
         fn open_dir(self: &Game, slug: &QString);
 
-        /// Настройки сборки в JSON: memoryMb, jvmArgs, safeMode.
+        /// Только установить или обновить файлы, игру не запускать.
+        #[qinvokable]
+        fn update(self: Pin<&mut Game>, build_json: &QString);
+
+        /// Проверить все файлы и восстановить изменённые («Проверить целостность»).
+        #[qinvokable]
+        fn verify(self: Pin<&mut Game>, build_json: &QString);
+
+        /// Файлы сборки: JSON-массив {path, category, locked, own}.
+        #[qinvokable]
+        fn files(self: &Game, build_json: &QString) -> QString;
+
+        /// Вернуть файл к версии сборки.
+        #[qinvokable]
+        #[cxx_name = "resetFile"]
+        fn reset_file(self: Pin<&mut Game>, build_json: &QString, path: &QString);
+
+        /// Отправить отчёт: текст игрока и хвост журнала.
+        #[qinvokable]
+        #[cxx_name = "sendReport"]
+        fn send_report(self: Pin<&mut Game>, text: &QString);
+
+        /// Настройки сборки в JSON: memoryMb, jvmArgs, safeMode, own, width, height, fullscreen.
         #[qinvokable]
         #[cxx_name = "buildSettings"]
         fn build_settings(self: &Game, slug: &QString) -> QString;
@@ -91,6 +117,8 @@ pub struct GameRust {
     active_slug: QString,
     statuses: QString,
     dirs: QString,
+    error_detail: QString,
+    report_state: QString,
 }
 
 static STOP: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
@@ -182,26 +210,52 @@ fn source_for(b: &Build) -> anyhow::Result<HttpSource> {
     HttpSource::new(&HttpSource::raw_base(&b.repo_url, &b.git_ref))
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Action {
+    Play,
+    Update,
+    Verify,
+}
+
+/// Ставит Minecraft и загрузчик, если сборка не приносит свой `launch.json`.
+fn prepare_minecraft(qt: &Qt, b: &Build, java: &std::path::Path, panel: &str, stop: &AtomicBool) -> anyhow::Result<vrpg_core::game::Profile> {
+    let ep = minecraft::Endpoints::official(Some(format!("{}/api/launcher/mirror", panel.trim_end_matches('/'))));
+    let dir = Config::dir()?.join("minecraft");
+    let req = minecraft::Request { mc_version: &b.mc_version, loader: &b.loader, loader_version: &b.loader_version, java_major: b.java_major };
+    let mut last = -1.0;
+    minecraft::prepare(&dir, &req, &ep, stop, &|jar, to| minecraft::run_neoforge_installer(java, jar, to), &mut |done, total| {
+        let f = frac(done, total);
+        if f - last >= 0.005 || done == total {
+            last = f;
+            set_phase(qt, "minecraft", f, String::new());
+        }
+    })
+}
+
 /// Полный путь запуска: проверка → удаление лишнего → докачка → запуск → наблюдение за игрой.
-fn run_play(qt: &Qt, b: &Build, stop: &AtomicBool) -> anyhow::Result<()> {
+fn run_play(qt: &Qt, b: &Build, stop: &AtomicBool, action: Action) -> anyhow::Result<()> {
     let cfg = Config::load()?;
     let token = OsTokenStore::new()?.load()?.ok_or_else(|| anyhow::anyhow!("устройство не привязано"))?;
     let client = PanelClient::new(&cfg.panel_url()?)?;
     let root = cfg.build_dir(&b.slug)?;
-    let settings = cfg.builds.get(&b.slug).cloned().unwrap_or_default();
+    let settings = cfg.effective(&b.slug);
     let src = source_for(b)?;
     let rules = vrpg_core::modrinth::with_user_areas(b.rules.clone());
 
     set_phase(qt, "checking", -1.0, String::new());
     game::restore_user_mods(&root)?; // на случай, если прошлый запуск в безопасном режиме оборвался
-    let (manifest, report) = game::update(&root, &src, &rules, &mut |p| on_progress(qt, p))?;
+    let (manifest, report) = game::update_cancellable(&root, &src, &rules, &mut |p| on_progress(qt, p), stop)?;
+    if action == Action::Verify && report.restored + report.downloaded + report.removed == 0 {
+        let _ = qt.queue(|mut o| o.as_mut().set_message(q("Все файлы в порядке")));
+    }
     if report.restored > 0 {
         let n = report.restored;
         let _ = qt.queue(move |mut o| o.as_mut().set_message(q(&format!("Восстановлено файлов: {n}"))));
     }
-    if stop.load(Ordering::Relaxed) {
+    if stop.load(Ordering::Relaxed) || action != Action::Play {
         return Ok(());
     }
+    remember_last(&b.slug);
 
     set_phase(qt, "launching", -1.0, String::new());
     let steam_id = steam::active_steam_id()?;
@@ -212,7 +266,16 @@ fn run_play(qt: &Qt, b: &Build, stop: &AtomicBool) -> anyhow::Result<()> {
     set_phase(qt, "launching", -1.0, String::new());
     // живёт до конца функции: после выхода из игры моды игрока возвращаются
     let _safe = if settings.safe_mode { Some(game::SafeMode::enable(&root)?) } else { None };
-    let mut child = game::start(&root, &java, &settings, &prepared)?;
+    let profile = if root.join("launch.json").is_file() || b.mc_version.is_empty() {
+        game::read_profile(&root)?
+    } else {
+        prepare_minecraft(qt, b, &java, &cfg.panel_url()?, stop)?
+    };
+    if stop.load(Ordering::Relaxed) {
+        return Ok(());
+    }
+    set_phase(qt, "launching", -1.0, String::new());
+    let mut child = game::start_profile(&root, &profile, &java, &settings, &prepared)?;
     let mut pumps = Vec::new();
     if let Some(o) = child.stdout.take() {
         pumps.push(pump(qt.clone(), o, ""));
@@ -221,6 +284,7 @@ fn run_play(qt: &Qt, b: &Build, stop: &AtomicBool) -> anyhow::Result<()> {
         pumps.push(pump(qt.clone(), e, ""));
     }
     set_phase(qt, "running", -1.0, String::new());
+    outbox::record("launch", &b.slug);
     let _ = client.event(&token, "launch", &b.slug);
 
     let outcome = game::guard(&root, &manifest, &rules, &mut child, Duration::from_secs(20), stop)?;
@@ -231,7 +295,9 @@ fn run_play(qt: &Qt, b: &Build, stop: &AtomicBool) -> anyhow::Result<()> {
         GuardOutcome::Tampered(files) => {
             append_log(qt, vec![format!("[лаунчер] изменены файлы: {}", files.join(", "))]);
             let shown: Vec<&str> = files.iter().take(5).map(String::as_str).collect();
-            let _ = client.event(&token, "guard_stop", &format!("{}: {} файл(ов): {}", b.slug, files.len(), shown.join(", ")));
+            let detail = format!("{}: {} файл(ов): {}", b.slug, files.len(), shown.join(", "));
+            outbox::record("guard_stop", &detail);
+            let _ = client.event(&token, "guard_stop", &detail);
             anyhow::bail!("Файлы игры были изменены. Игра остановлена")
         }
         GuardOutcome::Exited(code) => {
@@ -242,13 +308,102 @@ fn run_play(qt: &Qt, b: &Build, stop: &AtomicBool) -> anyhow::Result<()> {
     }
 }
 
+fn remember_last(slug: &str) {
+    let mut cfg = Config::load().unwrap_or_default();
+    cfg.ui.last_build = slug.to_string();
+    if let Ok(p) = Config::path() {
+        let _ = cfg.save_to(&p);
+    }
+}
+
 impl qobject::Game {
-    pub fn play(mut self: Pin<&mut Self>, build_json: &QString) {
+    pub fn play(self: Pin<&mut Self>, build_json: &QString) {
+        self.run(build_json, Action::Play);
+    }
+
+    pub fn update(self: Pin<&mut Self>, build_json: &QString) {
+        self.run(build_json, Action::Update);
+    }
+
+    pub fn verify(self: Pin<&mut Self>, build_json: &QString) {
+        self.run(build_json, Action::Verify);
+    }
+
+    pub fn files(&self, build_json: &QString) -> QString {
+        let Some(b) = parse_build(build_json) else { return q("[]") };
+        let rules = vrpg_core::modrinth::with_user_areas(b.rules.clone());
+        let rows = Config::load().and_then(|c| c.build_dir(&b.slug)).map(|r| vrpg_core::files::list(&r, &rules)).unwrap_or_default();
+        q(&serde_json::to_string(&rows).unwrap_or_else(|_| "[]".into()))
+    }
+
+    pub fn reset_file(mut self: Pin<&mut Self>, build_json: &QString, path: &QString) {
+        let Some(b) = parse_build(build_json) else { return };
+        if BUSY.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let path = path.to_string();
+        self.as_mut().set_active_slug(q(&b.slug));
+        self.as_mut().set_message(q(""));
+        self.as_mut().set_phase(q("downloading"));
+        self.as_mut().set_progress(-1.0);
+        let qt = self.qt_thread();
+        std::thread::spawn(move || {
+            let r = (|| -> anyhow::Result<()> {
+                let root = Config::load()?.build_dir(&b.slug)?;
+                vrpg_core::files::reset(&root, &source_for(&b)?, &path)
+            })();
+            BUSY.store(false, Ordering::SeqCst);
+            let _ = qt.queue(move |mut o| {
+                match r {
+                    Ok(()) => {
+                        o.as_mut().set_message(q("Файл возвращён к версии сборки"));
+                        o.as_mut().set_phase(q("idle"));
+                    }
+                    Err(e) => {
+                        o.as_mut().set_error_detail(q(&format!("{e:#}")));
+                        o.as_mut().set_message(q(&user_message(&e)));
+                        o.as_mut().set_phase(q("error"));
+                    }
+                }
+                o.as_mut().set_progress(0.0);
+            });
+        });
+    }
+
+    pub fn send_report(mut self: Pin<&mut Self>, text: &QString) {
+        let text: String = text.to_string().chars().take(2000).collect();
+        let log = self.log().to_string();
+        let mut cut = log.len().saturating_sub(20_000);
+        while !log.is_char_boundary(cut) {
+            cut += 1;
+        }
+        let log = format!("{}\n{}", self.error_detail(), &log[cut..]);
+        self.as_mut().set_report_state(q("Отправляем…"));
+        let qt = self.qt_thread();
+        std::thread::spawn(move || {
+            let r = (|| -> anyhow::Result<()> {
+                let token = OsTokenStore::new()?.load()?.ok_or_else(|| anyhow::anyhow!("устройство не привязано"))?;
+                PanelClient::new(&Config::load()?.panel_url()?)?.report(&token, &text, &log)?;
+                outbox::record("report", &text);
+                Ok(())
+            })();
+            let _ = qt.queue(move |mut o| {
+                let s = match r {
+                    Ok(()) => "Отчёт отправлен".to_string(),
+                    Err(e) => user_message(&e),
+                };
+                o.as_mut().set_report_state(q(&s));
+            });
+        });
+    }
+
+    fn run(mut self: Pin<&mut Self>, build_json: &QString, action: Action) {
         let Some(build) = parse_build(build_json) else { return };
         if BUSY.swap(true, Ordering::SeqCst) {
             return;
         }
         self.as_mut().set_message(q(""));
+        self.as_mut().set_error_detail(q(""));
         self.as_mut().set_active_slug(q(&build.slug));
         self.as_mut().set_phase(q("checking"));
         self.as_mut().set_progress(-1.0);
@@ -256,12 +411,18 @@ impl qobject::Game {
         *STOP.lock().unwrap() = Some(stop.clone());
         let qt = self.qt_thread();
         std::thread::spawn(move || {
-            let result = run_play(&qt, &build, &stop);
+            let result = run_play(&qt, &build, &stop, action);
+            let cancelled = stop.load(Ordering::Relaxed);
             BUSY.store(false, Ordering::SeqCst);
             let _ = qt.queue(move |mut o| {
                 match result {
                     Ok(()) => o.as_mut().set_phase(q("idle")),
+                    Err(_) if cancelled => {
+                        o.as_mut().set_message(q("Загрузка отменена"));
+                        o.as_mut().set_phase(q("idle"));
+                    }
                     Err(e) => {
+                        o.as_mut().set_error_detail(q(&format!("{e:#}")));
                         o.as_mut().set_message(q(&user_message(&e)));
                         o.as_mut().set_phase(q("error"));
                     }
@@ -312,7 +473,7 @@ impl qobject::Game {
 
     pub fn build_settings(&self, slug: &QString) -> QString {
         let s = Config::load().ok().and_then(|c| c.builds.get(&slug.to_string()).cloned()).unwrap_or_default();
-        q(&serde_json::json!({ "memoryMb": s.memory_mb, "jvmArgs": s.jvm_args, "safeMode": s.safe_mode }).to_string())
+        q(&serde_json::json!({ "memoryMb": s.memory_mb, "jvmArgs": s.jvm_args, "safeMode": s.safe_mode, "own": s.is_own(), "width": s.width, "height": s.height, "fullscreen": s.fullscreen }).to_string())
     }
 
     pub fn save_build_settings(&self, slug: &QString, json: &QString) {
@@ -322,6 +483,10 @@ impl qobject::Game {
         s.memory_mb = v["memoryMb"].as_u64().unwrap_or(0).min(65536) as u32;
         s.jvm_args = v["jvmArgs"].as_str().unwrap_or("").chars().take(500).collect();
         s.safe_mode = v["safeMode"].as_bool().unwrap_or(false);
+        s.own = v["own"].as_bool();
+        s.width = v["width"].as_u64().unwrap_or(0).min(16384) as u32;
+        s.height = v["height"].as_u64().unwrap_or(0).min(16384) as u32;
+        s.fullscreen = v["fullscreen"].as_bool().unwrap_or(false);
         if let Ok(p) = Config::path() {
             let _ = cfg.save_to(&p);
         }

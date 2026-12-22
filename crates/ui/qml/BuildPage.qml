@@ -30,6 +30,7 @@ Item {
     }
     function request() { if (build) Game.check(JSON.stringify(build)) }
     function play() { Game.play(JSON.stringify(build)) }
+    function update() { Game.update(JSON.stringify(build)) }
 
     onBuildChanged: request()
     Component.onCompleted: { request(); if (demoContent) { tab = "content"; Qt.callLater(function () { contentDialog.openIt() }) } }
@@ -40,6 +41,7 @@ Item {
         case "removing": return qsTr("Удаление лишнего")
         case "downloading": return qsTr("Докачка файлов")
         case "java": return qsTr("Установка Java")
+        case "minecraft": return qsTr("Установка Minecraft")
         case "launching": return qsTr("Запуск игры")
         case "running": return qsTr("Игра запущена")
         }
@@ -60,11 +62,9 @@ Item {
             height: 72
             radius: 16
             anchors.verticalCenter: parent.verticalCenter
-            gradient: Gradient {
-                orientation: Gradient.Horizontal
-                GradientStop { position: 0; color: Ui.accent }
-                GradientStop { position: 1; color: Ui.accent2 }
-            }
+            color: Ui.panel2
+            border.color: Ui.line
+            Text { anchors.centerIn: parent; text: root.build ? root.build.title.charAt(0).toUpperCase() : ""; color: Ui.text; font.pixelSize: 30; font.bold: true }
         }
         Column {
             anchors.left: cover.right
@@ -96,7 +96,7 @@ Item {
                 primary: true
                 enabled: root.status !== ""
                 text: root.status === "notinstalled" ? qsTr("Установить") : (root.status === "update" ? qsTr("Обновить") : (root.status === "ready" ? qsTr("Играть") : qsTr("Проверяем…")))
-                onClicked: root.status === "notinstalled" ? installDialog.openIt() : root.play()
+                onClicked: root.status === "notinstalled" ? installDialog.openIt() : (root.status === "update" ? root.update() : root.play())
             }
 
             Column {
@@ -147,8 +147,8 @@ Item {
                     }
                     Text {
                         id: stopBtn
-                        visible: root.phase === "running"
-                        text: qsTr("Остановить")
+                        visible: root.busy
+                        text: root.phase === "running" ? qsTr("Остановить") : qsTr("Отменить")
                         color: "#ef5b6b"
                         font.pixelSize: 12
                         anchors.right: parent.right
@@ -167,21 +167,69 @@ Item {
         anchors.top: head.bottom
         anchors.topMargin: 6
         width: parent.width - 56
-        height: noteText.implicitHeight + 22
+        height: noteCol.implicitHeight + 22
         radius: 10
         readonly property bool bad: Game.phase === "error"
         color: bad ? Qt.rgba(0.94, 0.36, 0.42, 0.12) : Qt.rgba(0.96, 0.69, 0.26, 0.12)
         border.color: bad ? "#ef5b6b" : "#f5b042"
-        Text {
-            id: noteText
+        property bool details: false
+        Column {
+            id: noteCol
             x: 14
             anchors.verticalCenter: parent.verticalCenter
             width: parent.width - 28
-            text: root.msg(Game.message)
-            color: Ui.text
-            font.pixelSize: 13
-            wrapMode: Text.WordWrap
+            spacing: 8
+            Text {
+                width: parent.width
+                text: root.msg(Game.message)
+                color: Ui.text
+                font.pixelSize: 13
+                wrapMode: Text.WordWrap
+            }
+            TextEdit {
+                id: detailText
+                visible: note.bad && note.details
+                width: parent.width
+                readOnly: true
+                selectByMouse: true
+                wrapMode: TextEdit.Wrap
+                text: Game.errorDetail
+                color: Ui.muted
+                font.pixelSize: 11
+                font.family: "Consolas"
+            }
+            Row {
+                visible: note.bad
+                spacing: 16
+                Repeater {
+                    model: [
+                        { k: "details", n: note.details ? qsTr("Скрыть подробности") : qsTr("Подробности") },
+                        { k: "copy", n: qsTr("Скопировать для поддержки") },
+                        { k: "report", n: qsTr("Отправить отчёт") }
+                    ]
+                    delegate: Text {
+                        required property var modelData
+                        text: modelData.n
+                        color: Ui.text
+                        font.pixelSize: 12
+                        font.underline: true
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                if (modelData.k === "details") note.details = !note.details
+                                else if (modelData.k === "report") reportDialog.openIt()
+                                else {
+                                    clip.text = "Void Launcher " + Ui.version + "\n" + root.slug + "\n" + Game.message + "\n" + Game.errorDetail
+                                    clip.selectAll(); clip.copy()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
+        TextEdit { id: clip; visible: false }
     }
 
     // ---------- вкладки ----------
@@ -289,43 +337,97 @@ Item {
             build: root.build
             locked: root.phase === "running"
             onInstall: contentDialog.openIt()
+            onShowPlan: contentDialog.openPlan()
         }
     }
 
     ContentDialog { id: contentDialog; build: root.build; z: 5 }
+    ReportDialog { id: reportDialog; z: 6 }
     // ---------- Файлы ----------
     Component {
         id: filesTab
-        Column {
-            spacing: 12
-            Text { text: qsTr("Папка игры"); color: Ui.muted; font.pixelSize: 12 }
-            Rectangle {
-                width: body.width
-                height: 44
-                radius: 10
-                color: Ui.panel
-                border.color: Ui.line
+        Item {
+            id: ft
+            property var rows: []
+            function load() { rows = JSON.parse(Game.files(JSON.stringify(root.build))) }
+            Component.onCompleted: load()
+            Connections { target: Game; function onPhaseChanged() { if (Game.phase === "idle" || Game.phase === "error") ft.load() } }
+
+            Column {
+                id: ftop
+                width: parent.width
+                spacing: 8
+                Text { width: parent.width; text: root.dir; color: Ui.muted; font.pixelSize: 12; elide: Text.ElideMiddle }
+                Row {
+                    spacing: 10
+                    AppButton { text: qsTr("Открыть в проводнике"); onClicked: Game.openDir(root.slug) }
+                    AppButton { text: qsTr("Изменить папку"); enabled: !root.busy; onClicked: folderDialog.open() }
+                    AppButton { text: qsTr("Проверить целостность"); enabled: !root.busy; onClicked: Game.verify(JSON.stringify(root.build)) }
+                }
                 Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    x: 14
-                    width: parent.width - 28
-                    text: root.dir
-                    color: Ui.text
-                    font.pixelSize: 13
-                    elide: Text.ElideMiddle
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    color: Ui.muted
+                    font.pixelSize: 12
+                    text: ft.rows.length > 0 ? qsTr("Файлы с замком при каждом запуске возвращаются к версии сборки. Остальные можно менять.") : qsTr("Список появится после установки сборки.")
                 }
             }
-            Row {
-                spacing: 10
-                AppButton { text: qsTr("Открыть в проводнике"); onClicked: Game.openDir(root.slug) }
-                AppButton { text: qsTr("Изменить папку"); enabled: !root.busy; onClicked: folderDialog.open() }
-            }
-            Text {
-                width: body.width
-                text: qsTr("Файлы сборки приводятся к эталону при каждом запуске. Свои файлы разрешены только в тех местах, которые разрешила сборка.")
-                color: Ui.muted
-                font.pixelSize: 12
-                wrapMode: Text.WordWrap
+            ListView {
+                anchors.top: ftop.bottom
+                anchors.topMargin: 10
+                anchors.bottom: parent.bottom
+                width: parent.width
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar {
+                    contentItem: Rectangle { implicitWidth: 6; radius: 3; color: Ui.muted; opacity: 0.4 }
+                    background: Item {}
+                }
+                model: ft.rows
+                delegate: Item {
+                    required property var modelData
+                    required property int index
+                    readonly property bool first: index === 0 || ft.rows[index - 1].category !== modelData.category
+                    width: ListView.view.width
+                    height: first ? 54 : 30
+                    Text {
+                        visible: parent.first
+                        y: 6
+                        text: modelData.category || qsTr("Прочее")
+                        color: Ui.text
+                        font.pixelSize: 13
+                        font.bold: true
+                    }
+                    Item {
+                        anchors.bottom: parent.bottom
+                        width: parent.width
+                        height: 30
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: parent.width - 230
+                            elide: Text.ElideMiddle
+                            text: (modelData.locked ? "🔒  " : "     ") + modelData.path
+                            color: modelData.locked ? Ui.muted : Ui.text
+                            font.pixelSize: 12
+                        }
+                        Text {
+                            anchors.right: parent.right
+                            anchors.rightMargin: 14
+                            anchors.verticalCenter: parent.verticalCenter
+                            visible: !modelData.locked
+                            text: modelData.own ? qsTr("свой файл") : qsTr("Сбросить к версии сборки")
+                            color: modelData.own ? Ui.muted : Ui.text
+                            font.pixelSize: 11
+                            font.underline: !modelData.own
+                            MouseArea {
+                                anchors.fill: parent
+                                enabled: !modelData.own && !root.busy
+                                cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                onClicked: Game.resetFile(JSON.stringify(root.build), modelData.path)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -337,57 +439,32 @@ Item {
             id: sc
             spacing: 14
             property var s: JSON.parse(Game.buildSettings(root.slug))
+            property bool own: s.own
+            property bool safe: s.safeMode
+            property bool full: s.fullscreen
             function save() {
                 Game.saveBuildSettings(root.slug, JSON.stringify({
-                    memoryMb: parseInt(mem.text) || 0, jvmArgs: jvm.text, safeMode: safe.checked }))
+                    memoryMb: parseInt(mem.text) || 0, jvmArgs: jvm.text, safeMode: safe, own: own,
+                    width: parseInt(winW.text) || 0, height: parseInt(winH.text) || 0, fullscreen: full }))
             }
-            Text { text: qsTr("Память Java, МБ (пусто — автоматически)"); color: Ui.muted; font.pixelSize: 12 }
-            TextField {
-                id: mem
-                width: 220
-                text: sc.s.memoryMb > 0 ? sc.s.memoryMb : ""
-                validator: IntValidator { bottom: 512; top: 65536 }
-                color: Ui.text
-                placeholderText: "4096"
-                onEditingFinished: sc.save()
-                background: Rectangle { radius: 10; color: Ui.panel; border.color: mem.activeFocus ? Ui.accent : Ui.line }
-            }
-            Text { text: qsTr("Дополнительные аргументы JVM"); color: Ui.muted; font.pixelSize: 12 }
-            TextField {
-                id: jvm
-                width: body.width
-                text: sc.s.jvmArgs
-                color: Ui.text
-                onEditingFinished: sc.save()
-                background: Rectangle { radius: 10; color: Ui.panel; border.color: jvm.activeFocus ? Ui.accent : Ui.line }
-            }
-            Row {
-                spacing: 12
-                Switch {
-                    id: safe
-                    width: 42
-                    height: 24
-                    checked: sc.s.safeMode
-                    onToggled: sc.save()
-                    indicator: Rectangle {
-                        implicitWidth: 42
-                        implicitHeight: 24
-                        radius: 12
-                        color: safe.checked ? Ui.accent : Ui.line
-                        Behavior on color { ColorAnimation { duration: 150 } }
-                        Rectangle {
-                            x: safe.checked ? parent.width - width - 3 : 3
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 18
-                            height: 18
-                            radius: 9
-                            color: "white"
-                            Behavior on x { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
-                        }
-                    }
-                    contentItem: Item {}
+            Toggle { text: qsTr("Безопасный режим: запуск без своих модов"); checked: sc.safe; onToggled: function (on) { sc.safe = on; sc.save() } }
+            Toggle { text: qsTr("Персональные настройки сборки"); checked: sc.own; onToggled: function (on) { sc.own = on; sc.save() } }
+            Text { visible: !sc.own; text: qsTr("Используются общие настройки игры из раздела «Настройки»."); color: Ui.muted; font.pixelSize: 12 }
+            Column {
+                visible: sc.own
+                spacing: 10
+                Text { text: qsTr("Память Java, МБ (пусто — автоматически)"); color: Ui.muted; font.pixelSize: 12 }
+                Field { id: mem; width: 220; text: sc.s.memoryMb > 0 ? sc.s.memoryMb : ""; placeholderText: "4096"; validator: IntValidator { bottom: 512; top: 65536 } onEditingFinished: sc.save() }
+                Text { text: qsTr("Дополнительные аргументы JVM"); color: Ui.muted; font.pixelSize: 12 }
+                Field { id: jvm; width: body.width; text: sc.s.jvmArgs; onEditingFinished: sc.save() }
+                Text { text: qsTr("Разрешение окна игры (пусто — как решит игра)"); color: Ui.muted; font.pixelSize: 12 }
+                Row {
+                    spacing: 8
+                    Field { id: winW; width: 100; text: sc.s.width > 0 ? sc.s.width : ""; placeholderText: "1280"; validator: IntValidator { bottom: 0; top: 16384 } onEditingFinished: sc.save() }
+                    Text { text: "×"; color: Ui.muted; anchors.verticalCenter: parent.verticalCenter }
+                    Field { id: winH; width: 100; text: sc.s.height > 0 ? sc.s.height : ""; placeholderText: "720"; validator: IntValidator { bottom: 0; top: 16384 } onEditingFinished: sc.save() }
                 }
-                Text { text: qsTr("Безопасный режим: запуск без своих модов"); color: Ui.text; font.pixelSize: 13; anchors.verticalCenter: parent.verticalCenter }
+                Toggle { text: qsTr("Полный экран"); checked: sc.full; onToggled: function (on) { sc.full = on; sc.save() } }
             }
         }
     }
@@ -499,7 +576,7 @@ Item {
                     anchors.right: parent.right
                     AppButton { text: qsTr("Выбрать папку"); onClicked: folderDialog.open() }
                     AppButton { text: qsTr("Отмена"); onClicked: installDialog.closeIt() }
-                    AppButton { text: qsTr("Установить"); primary: true; onClicked: { installDialog.closeIt(); root.play() } }
+                    AppButton { text: qsTr("Установить"); primary: true; onClicked: { installDialog.closeIt(); root.update() } }
                 }
             }
         }

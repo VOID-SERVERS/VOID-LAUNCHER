@@ -1,7 +1,7 @@
 //! Состояние интерфейса для QML: тема, акцент, палитра, положение окна. Хранится в `config.json` (раздел `ui`).
 
 use crate::palette::{self, palette};
-use vrpg_core::config::{Config, UiSettings};
+use vrpg_core::config::{Config, GameDefaults, UiSettings};
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -39,6 +39,16 @@ pub mod qobject {
         #[qproperty(QString, hidden_json, cxx_name = "hiddenJson")]
         #[qproperty(QString, version)]
         #[qproperty(QString, steam_id, cxx_name = "steamId")]
+        /// Картинка аккаунта Steam (file:///…), пусто — нет.
+        #[qproperty(QString, avatar)]
+        #[qproperty(QString, order_json, cxx_name = "orderJson")]
+        #[qproperty(QString, last_build, cxx_name = "lastBuild")]
+        #[qproperty(bool, notifications)]
+        #[qproperty(QString, channel)]
+        /// Общие настройки игры: {memoryMb, jvmArgs, width, height, fullscreen}.
+        #[qproperty(QString, game_json, cxx_name = "gameJson")]
+        #[qproperty(i32, content_w, cxx_name = "contentW")]
+        #[qproperty(i32, content_h, cxx_name = "contentH")]
         type Ui = super::UiRust;
 
         #[qinvokable]
@@ -68,6 +78,30 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "acceptPrivacy"]
         fn accept_privacy(self: Pin<&mut Ui>);
+
+        #[qinvokable]
+        #[cxx_name = "saveOrder"]
+        fn save_order(self: Pin<&mut Ui>, order_json: &QString);
+
+        #[qinvokable]
+        #[cxx_name = "applyNotifications"]
+        fn apply_notifications(self: Pin<&mut Ui>, on: bool);
+
+        #[qinvokable]
+        #[cxx_name = "applyChannel"]
+        fn apply_channel(self: Pin<&mut Ui>, channel: &QString);
+
+        #[qinvokable]
+        #[cxx_name = "applyGame"]
+        fn apply_game(self: Pin<&mut Ui>, json: &QString);
+
+        #[qinvokable]
+        #[cxx_name = "saveContentSize"]
+        fn save_content_size(self: Pin<&mut Ui>, w: i32, h: i32);
+
+        /// Перечитать то, что меняют фоновые потоки (последняя запущенная сборка).
+        #[qinvokable]
+        fn reread(self: Pin<&mut Ui>);
 
         #[qinvokable]
         #[cxx_name = "applyCollapsed"]
@@ -107,6 +141,14 @@ pub struct UiRust {
     hidden_json: QString,
     version: QString,
     steam_id: QString,
+    avatar: QString,
+    order_json: QString,
+    last_build: QString,
+    notifications: bool,
+    channel: QString,
+    game_json: QString,
+    content_w: i32,
+    content_h: i32,
 }
 
 impl Default for UiRust {
@@ -138,6 +180,14 @@ impl Default for UiRust {
             hidden_json: QString::from("[]"),
             version: QString::from(env!("CARGO_PKG_VERSION")),
             steam_id: q(),
+            avatar: q(),
+            order_json: QString::from("[]"),
+            last_build: q(),
+            notifications: true,
+            channel: QString::from("stable"),
+            game_json: QString::from("{}"),
+            content_w: 0,
+            content_h: 0,
         }
     }
 }
@@ -243,6 +293,51 @@ impl qobject::Ui {
         update_settings(|u| u.privacy_accepted = true);
     }
 
+    pub fn save_order(mut self: Pin<&mut Self>, order_json: &QString) {
+        let list = from_json(&order_json.to_string());
+        self.as_mut().set_order_json(QString::from(to_json(&list).as_str()));
+        update_settings(|u| u.order = list);
+    }
+
+    pub fn apply_notifications(mut self: Pin<&mut Self>, on: bool) {
+        self.as_mut().set_notifications(on);
+        update_settings(|u| u.notifications = on);
+    }
+
+    pub fn apply_channel(mut self: Pin<&mut Self>, channel: &QString) {
+        let c = if channel.to_string() == "beta" { "beta" } else { "stable" };
+        self.as_mut().set_channel(QString::from(c));
+        update_settings(|u| u.channel = c.into());
+    }
+
+    pub fn apply_game(mut self: Pin<&mut Self>, json: &QString) {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&json.to_string()) else { return };
+        let num = |k: &str, max: u64| v[k].as_u64().unwrap_or(0).min(max) as u32;
+        let game = GameDefaults {
+            memory_mb: num("memoryMb", 65536),
+            jvm_args: v["jvmArgs"].as_str().unwrap_or("").chars().take(500).collect(),
+            width: num("width", 16384),
+            height: num("height", 16384),
+            fullscreen: v["fullscreen"].as_bool().unwrap_or(false),
+        };
+        self.as_mut().set_game_json(QString::from(game_to_json(&game).as_str()));
+        update_settings(|u| u.game = game);
+    }
+
+    pub fn save_content_size(mut self: Pin<&mut Self>, w: i32, h: i32) {
+        self.as_mut().set_content_w(w);
+        self.as_mut().set_content_h(h);
+        update_settings(|u| {
+            u.content_w = w;
+            u.content_h = h;
+        });
+    }
+
+    pub fn reread(mut self: Pin<&mut Self>) {
+        let cfg = Config::load().unwrap_or_default();
+        self.as_mut().set_last_build(QString::from(cfg.ui.last_build.as_str()));
+    }
+
     pub fn apply_collapsed(mut self: Pin<&mut Self>, collapsed: bool) {
         self.as_mut().set_side_collapsed(collapsed);
         update_settings(|u| u.sidebar_collapsed = collapsed);
@@ -269,7 +364,20 @@ impl Initialize for qobject::Ui {
         self.as_mut().set_hidden_json(QString::from(to_json(&cfg.ui.hidden).as_str()));
         let id = vrpg_core::steam::active_steam_id().map(|v| v.to_string()).unwrap_or_default();
         self.as_mut().set_steam_id(QString::from(id.as_str()));
+        let avatar = id.parse().ok().and_then(vrpg_core::steam::avatar_path).map(|p| format!("file:///{}", p.to_string_lossy().replace('\\', "/"))).unwrap_or_default();
+        self.as_mut().set_avatar(QString::from(avatar.as_str()));
+        self.as_mut().set_order_json(QString::from(to_json(&cfg.ui.order).as_str()));
+        self.as_mut().set_last_build(QString::from(cfg.ui.last_build.as_str()));
+        self.as_mut().set_notifications(cfg.ui.notifications);
+        self.as_mut().set_channel(QString::from(cfg.ui.channel.as_str()));
+        self.as_mut().set_game_json(QString::from(game_to_json(&cfg.ui.game).as_str()));
+        self.as_mut().set_content_w(cfg.ui.content_w);
+        self.as_mut().set_content_h(cfg.ui.content_h);
     }
+}
+
+fn game_to_json(g: &GameDefaults) -> String {
+    serde_json::json!({ "memoryMb": g.memory_mb, "jvmArgs": g.jvm_args, "width": g.width, "height": g.height, "fullscreen": g.fullscreen }).to_string()
 }
 
 fn from_json(s: &str) -> Vec<String> {

@@ -21,13 +21,18 @@ ApplicationWindow {
     // Закреплённые сверху, скрытые не показываем
     property var buildList: {
         var pinned = parseJson(Ui.pinnedJson), hidden = parseJson(Ui.hiddenJson), a = [], b = []
-        for (var i = 0; i < allBuilds.length; i++) {
-            var s = allBuilds[i]
+        var order = parseJson(Ui.orderJson)
+        function at(x) { var i = order.indexOf(x.slug); return i < 0 ? order.length : i }
+        var sorted = allBuilds.slice().sort(function (x, y) { return at(x) - at(y) })
+        for (var i = 0; i < sorted.length; i++) {
+            var s = sorted[i]
             if (hidden.indexOf(s.slug) >= 0) continue
             if (pinned.indexOf(s.slug) >= 0) a.push(s); else b.push(s)
         }
         return a.concat(b)
     }
+    // статусы сборок (нужны значки обновления в боковом меню)
+    onAllBuildsChanged: { for (var i = 0; i < allBuilds.length; i++) Game.check(JSON.stringify(allBuilds[i])) }
     property var newsList: parseJson(Launcher.newsJson)
     function parseJson(s) {
         try { return s ? JSON.parse(s) : [] } catch (e) { return [] }
@@ -133,11 +138,30 @@ ApplicationWindow {
         logWin.close()
     }
 
+    // ----- уведомления Windows (со звуком системы) -----
+    property bool ran: false
+    property bool notifying: false
+    function notify(text) {
+        if (!Ui.notifications) return
+        notifying = true
+        tray.showMessage("Void Launcher", text)
+        notifyDone.restart()
+    }
+    Timer { id: notifyDone; interval: 8000; onTriggered: win.notifying = false }
+    Connections {
+        target: Launcher
+        function onUpdateVersionChanged() { if (Launcher.updateVersion.length > 0) win.notify(qsTr("Новая версия лаунчера готова")) }
+    }
+
     Connections {
         target: Game
         function onPhaseChanged() {
-            if (Game.phase === "running") win.afterStart()
-            else if (win.hiddenForGame && (Game.phase === "idle" || Game.phase === "error")) win.restore()
+            if (Game.phase === "running") { win.ran = true; Ui.reread(); win.afterStart() }
+            else if (Game.phase === "idle" || Game.phase === "error") {
+                if (win.ran) win.notify(Game.phase === "error" ? qsTr("Игра остановлена с ошибкой") : qsTr("Игра закрыта"))
+                win.ran = false
+                if (win.hiddenForGame) win.restore()
+            }
         }
     }
 
@@ -148,7 +172,8 @@ ApplicationWindow {
     }
 
     Platform.SystemTrayIcon {
-        visible: win.trayWanted
+        id: tray
+        visible: win.trayWanted || win.notifying
         icon.source: "qrc:/qt/qml/org/voidservers/launcher/assets/void-logo.svg"
         tooltip: "Void Launcher"
         onActivated: win.restore()
@@ -263,7 +288,7 @@ ApplicationWindow {
                             anchors.verticalCenter: parent.verticalCenter
                             color: Ui.text
                             font.pixelSize: 13
-                            text: qsTr("Новая версия лаунчера готова") + " " + (Launcher.updateVersion || "0.2.0")
+                            text: qsTr("Новая версия лаунчера готова") + " " + Launcher.updateVersion
                         }
                         AppButton {
                             anchors.verticalCenter: parent.verticalCenter
@@ -274,7 +299,17 @@ ApplicationWindow {
                         }
                     }
                 }
-                Component { id: homePage; HomePage { builds: win.buildList; news: win.newsList; lang: win.lang; onOpenBuild: function (s) { win.openBuild(s) } } }
+                Component {
+                    id: homePage
+                    HomePage {
+                        builds: win.buildList
+                        news: win.newsList
+                        lang: win.lang
+                        onOpenBuild: function (s) { win.openBuild(s) }
+                        // «Играть» с главной: открываем профиль (там прогресс) и запускаем
+                        onPlayBuild: function (b) { win.openBuild(b.slug); Game.play(JSON.stringify(b)) }
+                    }
+                }
                 Component { id: settingsPage; SettingsPage { builds: win.allBuilds } }
                 Component {
                     id: buildStub
