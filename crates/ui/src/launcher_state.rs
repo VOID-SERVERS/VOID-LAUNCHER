@@ -45,13 +45,8 @@ pub mod qobject {
         #[qproperty(QString, site_url, cxx_name = "siteUrl")]
         /// Ссылка на Discord из конфига панели (пусто, если не задана).
         #[qproperty(QString, discord_url, cxx_name = "discordUrl")]
-        /// Состояние проекта {online, proxyAlive}; пусто, если узнать не удалось.
-        #[qproperty(QString, server_status, cxx_name = "serverStatus")]
         type Launcher = super::LauncherRust;
 
-        #[qinvokable]
-        #[cxx_name = "refreshStatus"]
-        fn refresh_status(self: Pin<&mut Launcher>);
 
         #[qinvokable]
         #[cxx_name = "checkUpdate"]
@@ -108,7 +103,6 @@ pub struct LauncherRust {
     online: bool,
     site_url: QString,
     discord_url: QString,
-    server_status: QString,
 }
 
 /// Найденное обновление, которое ждёт установки.
@@ -155,19 +149,6 @@ fn run_link(qt: cxx_qt::CxxQtThread<qobject::Launcher>, cancel: Arc<AtomicBool>)
         o.as_mut().refresh();
     });
     Ok(())
-}
-
-fn fetch_status(qt: cxx_qt::CxxQtThread<qobject::Launcher>) {
-    std::thread::spawn(move || {
-        let status = Config::load()
-            .and_then(|c| c.panel_url())
-            .and_then(|url| PanelClient::new(&url))
-            .and_then(|c| c.status())
-            .ok()
-            .and_then(|s| serde_json::to_string(&s).ok())
-            .unwrap_or_default();
-        let _ = qt.queue(move |mut o| o.as_mut().set_server_status(q(&status)));
-    });
 }
 
 /// Загружает сборки и новости и отдаёт их в поток Qt. Сеть недоступна — остаются прежние данные.
@@ -217,11 +198,6 @@ impl qobject::Launcher {
         }
         self.as_mut().set_refreshing(true);
         fetch_lists(self.qt_thread());
-        fetch_status(self.qt_thread());
-    }
-
-    pub fn refresh_status(self: Pin<&mut Self>) {
-        fetch_status(self.qt_thread());
     }
 
     pub fn check_update(self: Pin<&mut Self>) {

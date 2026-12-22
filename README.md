@@ -20,6 +20,10 @@ powershell -File packaging\windows\build.ps1   # dist\void-launcher-*.zip и у�
 
 Linux: `bash packaging/linux/build.sh`.
 
+## Оформление сборки
+
+В ветке сборки можно положить `.vrpg/cover.png` (обложка, PNG до 2 МБ) и `.vrpg/changelog.md` (изменения, новые сверху, выпуски под заголовками `## …`). Выпуск сборок: `publish.ps1` в репозитории сборок.
+
 ## Настройки сборки релиза (переменные окружения)
 
 - `VOID_DEFAULT_PANEL_URL` — адрес панели, вшивается в программу.

@@ -73,16 +73,6 @@ pub struct Build {
     pub rules: Rules,
 }
 
-/// Публичное состояние проекта (`/api/public/status`).
-#[derive(Debug, Deserialize, Serialize, PartialEq)]
-pub struct PublicStatus {
-    /// Сколько игроков сейчас в сети.
-    pub online: u32,
-    /// Отвечает ли вход на игровые серверы.
-    #[serde(rename = "proxyAlive")]
-    pub proxy_alive: bool,
-}
-
 /// Новость проекта.
 #[derive(Debug, Deserialize, Serialize, Clone, PartialEq)]
 pub struct NewsItem {
@@ -239,10 +229,6 @@ impl PanelClient {
         Ok(v["links"]["discord"].as_str().filter(|s| s.starts_with("https://")).map(str::to_string))
     }
 
-    pub fn status(&self) -> Result<PublicStatus> {
-        parse(self.http.get(format!("{}/api/public/status", self.base)).send().context("панель недоступна")?)
-    }
-
     pub fn launch_key(&self, token: &str) -> Result<LaunchKey> {
         let r = self
             .http
@@ -329,13 +315,6 @@ mod tests {
         assert_eq!(localized(&b[0].description, "en"), "р");
         let seen = h.join().unwrap();
         assert!(seen[1].starts_with("GET /api/launcher/news?limit=5"));
-    }
-
-    #[test]
-    fn public_status_parses() {
-        let (url, h) = fake_server(vec![(200, r#"{"online":3,"proxyAlive":true,"address":"x","launcherUrl":"","news":[]}"#)]);
-        assert_eq!(PanelClient::new(&url).unwrap().status().unwrap(), PublicStatus { online: 3, proxy_alive: true });
-        assert!(h.join().unwrap()[0].starts_with("GET /api/public/status"));
     }
 
     #[test]

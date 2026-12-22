@@ -21,19 +21,11 @@ Item {
     }
 
     property var extras: { try { return Game.extras ? JSON.parse(Game.extras) : {} } catch (e) { return {} } }
-    property var server: { try { return Launcher.serverStatus ? JSON.parse(Launcher.serverStatus) : null } catch (e) { return null } }
     readonly property var currentExtras: (current && extras[current.slug]) || null
     readonly property string changes: (currentExtras && currentExtras.changes) || ""
     // Без списка изменений сборки в «Что нового» показывается свежая новость, и ниже она не повторяется
     readonly property var latestNews: changes.length === 0 && news.length > 0 ? news[0] : null
     readonly property var otherNews: latestNews ? news.slice(1) : news
-
-    Timer {
-        interval: 60000
-        repeat: true
-        running: root.visible
-        onTriggered: Launcher.refreshStatus()
-    }
 
     function pick(obj) { return (obj && (obj[lang] || obj.ru)) || "" }
     function dateText(iso) {
@@ -236,10 +228,6 @@ Item {
                         State {
                             dot: Launcher.online ? "#59d499" : "#ef5b6b"
                             text: Launcher.online ? qsTr("Сайт доступен") : qsTr("Нет связи с сайтом")
-                        }
-                        State {
-                            dot: root.server === null ? Ui.muted : (root.server.proxyAlive ? "#59d499" : "#ef5b6b")
-                            text: root.server === null ? qsTr("Состояние серверов неизвестно") : (root.server.proxyAlive ? qsTr("Серверы работают, игроков в сети: %1").arg(root.server.online) : qsTr("Серверы не отвечают"))
                         }
                         State {
                             readonly property bool same: Launcher.steamId === Ui.steamId

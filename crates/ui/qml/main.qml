@@ -88,7 +88,6 @@ ApplicationWindow {
             Game.statuses = JSON.stringify({ "void-vrpg": argValue("fakestatus") || "ready", creative: "notinstalled" })
             if (argValue("fakecover")) {
                 Game.extras = JSON.stringify({ "void-vrpg": { cover: "qrc:/qt/qml/org/voidservers/launcher/assets/void-logo.svg", changes: argValue("fakecover") === "2" ? "0.9.2\n- исправлен вылет при телепорте\n- новые шейдеры в списке" : "" } })
-                Launcher.serverStatus = JSON.stringify({ online: 3, proxyAlive: true })
             }
             Launcher.newsJson = JSON.stringify([
                 { id: 2, title: { ru: "Сезон 3 стартует в субботу" }, body: { ru: "Новая карта мира, обновлённые профессии и баланс экономики." }, publishedAt: "2026-12-18T10:00:00Z" },
