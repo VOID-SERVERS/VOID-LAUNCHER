@@ -30,6 +30,8 @@ pub mod qobject {
         #[qproperty(QString, detail)]
         /// Ошибка простым языком.
         #[qproperty(QString, error)]
+        /// Итог проверки обновлений без ошибки.
+        #[qproperty(QString, notice)]
         type Content = super::ContentRust;
 
         #[qinvokable]
@@ -83,6 +85,7 @@ pub struct ContentRust {
     progress: f64,
     detail: QString,
     error: QString,
+    notice: QString,
 }
 
 fn q(s: &str) -> QString {
@@ -132,6 +135,7 @@ impl qobject::Content {
         self.as_mut().set_resolving(true);
         self.as_mut().set_error(q(""));
         self.as_mut().set_plan(q(""));
+        self.as_mut().set_notice(q(""));
         let qt = self.qt_thread();
         std::thread::spawn(move || {
             let have: HashSet<String> = root_of(&b).map(|r| modrinth::list_installed(&r)).unwrap_or_default().into_iter().map(|i| i.project_id).collect();
@@ -214,7 +218,7 @@ impl qobject::Content {
             let _ = qt.queue(move |mut o| {
                 o.as_mut().set_resolving(false);
                 match r {
-                    Ok(plan) if plan.is_empty() => o.as_mut().set_error(q("Обновлений нет")),
+                    Ok(plan) if plan.is_empty() => o.as_mut().set_notice(q("Обновлений нет")),
                     Ok(plan) => o.as_mut().set_plan(q(&serde_json::to_string(&plan).unwrap_or_default())),
                     Err(e) => o.as_mut().set_error(q(&format!("{e:#}"))),
                 }

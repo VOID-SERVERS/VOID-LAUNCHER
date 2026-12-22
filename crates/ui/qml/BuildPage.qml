@@ -454,15 +454,15 @@ Item {
                 visible: sc.own
                 spacing: 10
                 Text { text: qsTr("Память Java, МБ (пусто — автоматически)"); color: Ui.muted; font.pixelSize: 12 }
-                Field { id: mem; width: 220; text: sc.s.memoryMb > 0 ? sc.s.memoryMb : ""; placeholderText: "4096"; validator: IntValidator { bottom: 512; top: 65536 } onEditingFinished: sc.save() }
+                Field { id: mem; width: 220; text: sc.s.memoryMb > 0 ? sc.s.memoryMb : ""; placeholderText: "4096"; validator: RegularExpressionValidator { regularExpression: /\d{0,5}/ } onTextEdited: sc.save() }
                 Text { text: qsTr("Дополнительные аргументы JVM"); color: Ui.muted; font.pixelSize: 12 }
-                Field { id: jvm; width: body.width; text: sc.s.jvmArgs; onEditingFinished: sc.save() }
+                Field { id: jvm; width: body.width; text: sc.s.jvmArgs; onTextEdited: sc.save() }
                 Text { text: qsTr("Разрешение окна игры (пусто — как решит игра)"); color: Ui.muted; font.pixelSize: 12 }
                 Row {
                     spacing: 8
-                    Field { id: winW; width: 100; text: sc.s.width > 0 ? sc.s.width : ""; placeholderText: "1280"; validator: IntValidator { bottom: 0; top: 16384 } onEditingFinished: sc.save() }
+                    Field { id: winW; width: 100; text: sc.s.width > 0 ? sc.s.width : ""; placeholderText: "1280"; validator: RegularExpressionValidator { regularExpression: /\d{0,5}/ } onTextEdited: sc.save() }
                     Text { text: "×"; color: Ui.muted; anchors.verticalCenter: parent.verticalCenter }
-                    Field { id: winH; width: 100; text: sc.s.height > 0 ? sc.s.height : ""; placeholderText: "720"; validator: IntValidator { bottom: 0; top: 16384 } onEditingFinished: sc.save() }
+                    Field { id: winH; width: 100; text: sc.s.height > 0 ? sc.s.height : ""; placeholderText: "720"; validator: RegularExpressionValidator { regularExpression: /\d{0,5}/ } onTextEdited: sc.save() }
                 }
                 Toggle { text: qsTr("Полный экран"); checked: sc.full; onToggled: function (on) { sc.full = on; sc.save() } }
             }

@@ -40,7 +40,7 @@ pub fn list(root: &Path, rules: &Rules) -> Vec<FileRow> {
     let mut rows: Vec<FileRow> = m
         .files
         .iter()
-        .map(|f| FileRow { category: category(&f.path), locked: !sync::is_editable(rules, &f.path), own: false, path: f.path.clone() })
+        .map(|f| FileRow { category: category(&f.path), locked: !sync::keeps_edits(rules, &f.path), own: false, path: f.path.clone() })
         .collect();
     let known: std::collections::HashSet<&str> = m.files.iter().map(|f| f.path.as_str()).collect();
     let mut dirs: Vec<&str> = m.managed.iter().map(String::as_str).chain(["mods", "resourcepacks", "shaderpacks"]).collect();
@@ -86,6 +86,21 @@ mod tests {
             out.write_all(b"base")?;
             Ok(())
         }
+    }
+
+    #[test]
+    fn locked_mask_keeps_player_mods() {
+        let root = std::env::temp_dir().join(format!("void-locked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let rules = crate::modrinth::with_user_areas(Rules { locked: vec!["mods/**".into()], ..Default::default() });
+        game::update(&root, &Mem, &rules, &mut |_| {}).unwrap();
+        std::fs::write(root.join("mods/user_x.jar"), "mine").unwrap();
+        std::fs::write(root.join("mods/user_y.jar.disabled"), "mine").unwrap();
+        std::fs::write(root.join("mods/a.jar"), "hack").unwrap();
+        game::update(&root, &Mem, &rules, &mut |_| {}).unwrap();
+        assert!(root.join("mods/user_x.jar").is_file() && root.join("mods/user_y.jar.disabled").is_file());
+        assert_eq!(std::fs::read_to_string(root.join("mods/a.jar")).unwrap(), "base");
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

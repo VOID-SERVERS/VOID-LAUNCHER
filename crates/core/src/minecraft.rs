@@ -2,7 +2,8 @@
 //!
 //! Нужна, когда сборка не приносит свой `launch.json`: клиент, библиотеки и ресурсы берутся у Mojang,
 //! NeoForge ставит его официальный установщик. Если источник недоступен, используется зеркало
-//! (`<mirror>?url=<исходный адрес>`); хэш проверяется одинаково, откуда бы файл ни пришёл.
+//! (`<mirror>?url=<исходный адрес>`). Хэш защищает только тогда, когда он сам получен из источника:
+//! список версий и `.sha1` установщика, взятые через зеркало, доверяются зеркалу (панели).
 
 use crate::game::{CANCELLED, Profile};
 use anyhow::{Context, Result, bail};
@@ -283,7 +284,14 @@ fn profile(dir: &Path, req: &Request, vanilla: &Value, child: Option<&Value>, id
             classpath.push(safe_join(&libraries, &rel)?.to_string_lossy().into_owned());
         }
     }
-    classpath.push(client_jar(dir, req.mc_version).to_string_lossy().into_owned());
+    // как официальный лаунчер: клиентский jar лежит под именем версии загрузчика — на это имя
+    // (`${version_name}.jar`) ссылаются аргументы загрузчика
+    let client = client_jar(dir, id);
+    if id != req.mc_version {
+        std::fs::create_dir_all(client.parent().context("нет каталога")?)?;
+        std::fs::copy(client_jar(dir, req.mc_version), &client).context("не удалось скопировать клиент")?;
+    }
+    classpath.push(client.to_string_lossy().into_owned());
 
     let sep = if cfg!(windows) { ";" } else { ":" };
     let natives = dir.join("natives").join(id);
@@ -396,7 +404,7 @@ mod tests {
         let p = prepare(&dir, &req, &ep, &stop, &fake, &mut |_, _| {}).unwrap();
         assert_eq!(p.main_class, "cpw.Main");
         assert_eq!(p.classpath.len(), 2, "версия загрузчика вытесняет ванильную: {:?}", p.classpath);
-        assert!(p.classpath[0].ends_with("lib-2.0.jar") && p.classpath[1].ends_with("1.0.jar"));
+        assert!(p.classpath[0].ends_with("lib-2.0.jar") && p.classpath[1].ends_with("neoforge-2.0.jar"));
         assert!(!p.jvm_args.iter().any(|a| a == "-cp" || a.contains("${classpath}")));
         assert!(p.game_args.contains(&"${game_dir}".to_string()) && p.game_args.contains(&"neo".to_string()));
         assert!(!p.game_args.contains(&"--demo".to_string()));

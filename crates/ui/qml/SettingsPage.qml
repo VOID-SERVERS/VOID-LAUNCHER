@@ -170,15 +170,15 @@ Flickable {
                     width: parseInt(winW.text) || 0, height: parseInt(winH.text) || 0, fullscreen: full }))
             }
             Text { text: qsTr("Память Java, МБ (пусто — автоматически)"); color: Ui.muted; font.pixelSize: 12 }
-            Field { id: mem; width: 220; text: gameCard.g.memoryMb > 0 ? gameCard.g.memoryMb : ""; placeholderText: "4096"; validator: IntValidator { bottom: 512; top: 65536 } onEditingFinished: gameCard.save() }
+            Field { id: mem; width: 220; text: gameCard.g.memoryMb > 0 ? gameCard.g.memoryMb : ""; placeholderText: "4096"; validator: RegularExpressionValidator { regularExpression: /\d{0,5}/ } onTextEdited: gameCard.save() }
             Text { text: qsTr("Дополнительные аргументы JVM"); color: Ui.muted; font.pixelSize: 12 }
-            Field { id: jvm; width: parent.width; text: gameCard.g.jvmArgs || ""; onEditingFinished: gameCard.save() }
+            Field { id: jvm; width: parent.width; text: gameCard.g.jvmArgs || ""; onTextEdited: gameCard.save() }
             Text { text: qsTr("Разрешение окна игры (пусто — как решит игра)"); color: Ui.muted; font.pixelSize: 12 }
             Row {
                 spacing: 8
-                Field { id: winW; width: 100; text: gameCard.g.width > 0 ? gameCard.g.width : ""; placeholderText: "1280"; validator: IntValidator { bottom: 0; top: 16384 } onEditingFinished: gameCard.save() }
+                Field { id: winW; width: 100; text: gameCard.g.width > 0 ? gameCard.g.width : ""; placeholderText: "1280"; validator: RegularExpressionValidator { regularExpression: /\d{0,5}/ } onTextEdited: gameCard.save() }
                 Text { text: "×"; color: Ui.muted; anchors.verticalCenter: parent.verticalCenter }
-                Field { id: winH; width: 100; text: gameCard.g.height > 0 ? gameCard.g.height : ""; placeholderText: "720"; validator: IntValidator { bottom: 0; top: 16384 } onEditingFinished: gameCard.save() }
+                Field { id: winH; width: 100; text: gameCard.g.height > 0 ? gameCard.g.height : ""; placeholderText: "720"; validator: RegularExpressionValidator { regularExpression: /\d{0,5}/ } onTextEdited: gameCard.save() }
             }
             Toggle { text: qsTr("Полный экран"); checked: gameCard.full; onToggled: function (on) { gameCard.full = on; gameCard.save() } }
         }

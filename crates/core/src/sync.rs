@@ -157,9 +157,14 @@ pub fn glob_match(pattern: &str, path: &str) -> bool {
     rec(&p, &s)
 }
 
+/// Может ли игрок менять файл сборки: `locked` сильнее `editable`.
+/// Действует только на файлы из манифеста — свои файлы игрока `locked` не затрагивает.
+pub fn keeps_edits(rules: &Rules, rel: &str) -> bool {
+    is_editable(rules, rel) && !rules.locked.iter().any(|p| glob_match(p, rel))
+}
+
 pub fn is_editable(rules: &Rules, rel: &str) -> bool {
-    // `locked` сильнее `editable`: такой файл всегда приводится к версии сборки
-    rules.editable.iter().any(|p| glob_match(p, rel)) && !rules.locked.iter().any(|p| glob_match(p, rel))
+    rules.editable.iter().any(|p| glob_match(p, rel))
 }
 
 pub fn hash_file(path: &Path) -> Result<String> {
@@ -223,7 +228,7 @@ pub fn plan(root: &Path, m: &Manifest, rules: &Rules, progress: &mut dyn FnMut(P
         let full = root.join(safe_rel(&rel)?);
         if !full.is_file() {
             plan.download.push(f.clone());
-        } else if is_editable(rules, &rel) {
+        } else if keeps_edits(rules, &rel) {
             plan.kept += 1;
         } else if hash_file(&full)? != f.sha256.to_lowercase() {
             plan.restored += 1;

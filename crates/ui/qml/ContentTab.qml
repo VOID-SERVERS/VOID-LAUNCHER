@@ -9,6 +9,12 @@ Item {
     property bool locked: false
     signal install()
     signal showPlan()
+    // диалог открываем только когда есть что подтверждать
+    property bool checking: false
+    Connections {
+        target: Content
+        function onPlanChanged() { if (root.checking && Content.plan.length > 2) { root.checking = false; root.showPlan() } }
+    }
 
     readonly property var items: { try { return Content.installed ? JSON.parse(Content.installed) : [] } catch (e) { return [] } }
     function kindName(k) { return k === "mod" ? qsTr("Мод") : (k === "resourcepack" ? qsTr("Ресурспак") : qsTr("Шейдер")) }
@@ -22,7 +28,14 @@ Item {
         AppButton {
             text: qsTr("Проверить обновления")
             enabled: !root.locked && !Content.resolving && root.items.length > 0
-            onClicked: { Content.checkUpdates(JSON.stringify(root.build)); root.showPlan() }
+            onClicked: { root.checking = true; Content.checkUpdates(JSON.stringify(root.build)) }
+        }
+        Text {
+            visible: Content.notice.length > 0 || (root.checking && Content.error.length > 0)
+            anchors.verticalCenter: parent.verticalCenter
+            text: Content.error.length > 0 ? Content.error : qsTr("Обновлений нет")
+            color: Ui.muted
+            font.pixelSize: 12
         }
         Text {
             visible: root.locked
