@@ -201,13 +201,11 @@ fn subst(s: &str, root: &Path, steam_id: u64) -> String {
     s.replace("${game_dir}", &root.to_string_lossy()).replace("${steam_id}", &steam_id.to_string())
 }
 
-/// Java на Windows не открывает внутреннее соединение (`Selector`), если путь к временной папке содержит
-/// не-ASCII символы (например, имя пользователя кириллицей): игра падает при запуске. Тогда даём ей другую папку.
-fn socket_dir(windows: bool, temp: &Path, public: Option<PathBuf>) -> Option<PathBuf> {
-    if !windows || temp.to_string_lossy().is_ascii() {
-        return None;
-    }
-    let dir = public?.join("void-launcher").join("tmp");
+/// Java на Windows не открывает внутреннее соединение (`Selector`), если её временная папка лежит по пути
+/// с не-ASCII символами (имя пользователя кириллицей): игра падает при запуске. По `TEMP` это не определить
+/// (он бывает записан коротким именем `6AA3~1`), поэтому на Windows папка сокетов всегда своя, латинская.
+fn socket_dir(windows: bool, public: Option<PathBuf>) -> Option<PathBuf> {
+    let dir = public.filter(|_| windows)?.join("void-launcher").join("tmp");
     dir.to_string_lossy().is_ascii().then_some(dir)
 }
 
@@ -216,7 +214,7 @@ pub fn java_args(root: &Path, p: &Profile, s: &BuildSettings, steam_id: u64) -> 
     let mut a = Vec::new();
     let mem = if s.memory_mb == 0 { 4096 } else { s.memory_mb.clamp(512, 65536) };
     a.push(format!("-Xmx{mem}M"));
-    if let Some(dir) = socket_dir(cfg!(windows), &std::env::temp_dir(), std::env::var_os("PUBLIC").map(PathBuf::from)) {
+    if let Some(dir) = socket_dir(cfg!(windows), std::env::var_os("PUBLIC").map(PathBuf::from)) {
         if std::fs::create_dir_all(&dir).is_ok() {
             a.push(format!("-Djdk.net.unixdomain.tmpdir={}", dir.display()));
         }
@@ -359,13 +357,12 @@ mod tests {
     use crate::sync::FileEntry;
 
     #[test]
-    fn non_ascii_temp_gets_ascii_socket_dir() {
+    fn windows_gets_ascii_socket_dir() {
         let public = Some(PathBuf::from("C:/Users/Public"));
-        let cyrillic = Path::new("C:/Users/Павло/AppData/Local/Temp");
-        assert_eq!(socket_dir(true, cyrillic, public.clone()), Some(PathBuf::from("C:/Users/Public/void-launcher/tmp")));
-        assert_eq!(socket_dir(true, Path::new("C:/Users/pavlo/Temp"), public.clone()), None);
-        assert_eq!(socket_dir(false, cyrillic, public), None);
-        assert_eq!(socket_dir(true, cyrillic, None), None);
+        assert_eq!(socket_dir(true, public.clone()), Some(PathBuf::from("C:/Users/Public/void-launcher/tmp")));
+        assert_eq!(socket_dir(false, public), None);
+        assert_eq!(socket_dir(true, Some(PathBuf::from("C:/Общие"))), None);
+        assert_eq!(socket_dir(true, None), None);
     }
     use sha2::{Digest, Sha256};
     use std::collections::HashMap;
@@ -452,7 +449,8 @@ mod tests {
         let s = BuildSettings { memory_mb: 6000, jvm_args: "-XX:+UseG1GC -Dx=1".into(), ..Default::default() };
         let a = java_args(&root, &p, &s, 7).unwrap();
         assert_eq!(a[0], "-Xmx6000M");
-        assert_eq!(&a[1..3], ["-XX:+UseG1GC", "-Dx=1"]);
+        let user = a.iter().position(|x| x == "-XX:+UseG1GC").unwrap();
+        assert_eq!(a[user + 1], "-Dx=1");
         assert!(a.contains(&"-Dgame=G".to_string()));
         let cp = a.iter().position(|x| x == "-cp").unwrap();
         assert!(a[cp + 1].contains("a.jar") && a[cp + 1].contains("b.jar"));
