@@ -47,14 +47,14 @@ pub fn verify_signature(pubkey_hex: &str, sha256_hex: &str, signature_hex: &str)
 }
 
 /// Куда смотреть за обновлениями: адрес `latest.json` и открытый ключ издателя.
-/// Задаются переменными `VRPG_UPDATE_URL` / `VRPG_UPDATE_KEY` или вшиваются при сборке релиза.
+/// Задаются переменными `VOID_UPDATE_URL` / `VOID_UPDATE_KEY` или вшиваются при сборке релиза.
 /// В адресе `{channel}` заменяется на `stable` или `beta`. Без обоих значений обновления отключены.
 pub fn endpoint(channel: &str) -> Option<(String, String)> {
     let pick = |env: &str, built: Option<&str>| {
         std::env::var(env).ok().or(built.map(str::to_string)).map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
     };
-    let url = pick("VRPG_UPDATE_URL", option_env!("VRPG_DEFAULT_UPDATE_URL"))?;
-    let key = pick("VRPG_UPDATE_KEY", option_env!("VRPG_DEFAULT_UPDATE_KEY"))?;
+    let url = pick("VOID_UPDATE_URL", option_env!("VOID_DEFAULT_UPDATE_URL"))?;
+    let key = pick("VOID_UPDATE_KEY", option_env!("VOID_DEFAULT_UPDATE_KEY"))?;
     let channel = if channel == "beta" { "beta" } else { "stable" };
     Some((url.replace("{channel}", channel), key))
 }

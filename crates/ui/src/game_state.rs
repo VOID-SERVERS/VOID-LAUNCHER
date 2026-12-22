@@ -193,6 +193,7 @@ fn run_play(qt: &Qt, b: &Build, stop: &AtomicBool) -> anyhow::Result<()> {
     let rules = vrpg_core::modrinth::with_user_areas(b.rules.clone());
 
     set_phase(qt, "checking", -1.0, String::new());
+    game::restore_user_mods(&root)?; // на случай, если прошлый запуск в безопасном режиме оборвался
     let (manifest, report) = game::update(&root, &src, &rules, &mut |p| on_progress(qt, p))?;
     if report.restored > 0 {
         let n = report.restored;
@@ -209,6 +210,8 @@ fn run_play(qt: &Qt, b: &Build, stop: &AtomicBool) -> anyhow::Result<()> {
     let java = vrpg_core::java::ensure_java(b.java_major, &runtimes, &mut |d, t| set_phase(qt, "java", frac(d, t), String::new()))
         .map_err(|e| anyhow::anyhow!("Не удалось подготовить Java {}: {e:#}", b.java_major))?;
     set_phase(qt, "launching", -1.0, String::new());
+    // живёт до конца функции: после выхода из игры моды игрока возвращаются
+    let _safe = if settings.safe_mode { Some(game::SafeMode::enable(&root)?) } else { None };
     let mut child = game::start(&root, &java, &settings, &prepared)?;
     let mut pumps = Vec::new();
     if let Some(o) = child.stdout.take() {

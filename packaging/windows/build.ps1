@@ -1,6 +1,6 @@
 # Сборка Windows-версии: релизная сборка, windeployqt, переносимый zip и (если установлен NSIS) установщик.
 # Запуск из корня репозитория: powershell -File packaging\windows\build.ps1
-# Переменные: QT_DIR (по умолчанию E:\Qt\6.8.3\msvc2022_64), VRPG_DEFAULT_PANEL_URL (адрес панели, вшивается в exe).
+# Переменные: QT_DIR (по умолчанию E:\Qt\6.8.3\msvc2022_64), VOID_DEFAULT_PANEL_URL (адрес панели, вшивается в exe).
 param(
   [string]$QtDir = $(if ($env:QT_DIR) { $env:QT_DIR } else { "E:\Qt\6.8.3\msvc2022_64" }),
   [string]$Version = "0.1.0"

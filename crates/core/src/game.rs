@@ -74,6 +74,63 @@ pub fn update(root: &Path, src: &dyn Source, rules: &Rules, progress: &mut dyn F
     Ok((m, report))
 }
 
+/// Куда на время безопасного режима убираются моды игрока (вне `mods`, поэтому игра их не видит).
+const SAFE_STASH: &str = ".safe-mode";
+
+/// Безопасный режим: убирает моды игрока (`mods/user_*.jar`) из игры. Возвращает их при уничтожении значения,
+/// то есть при любом выходе из запуска; если лаунчер был убит, моды вернёт [`restore_user_mods`] при следующем запуске.
+pub struct SafeMode {
+    root: PathBuf,
+}
+
+impl SafeMode {
+    pub fn enable(root: &Path) -> Result<SafeMode> {
+        let guard = SafeMode { root: root.to_path_buf() };
+        let mods = root.join("mods");
+        if !mods.is_dir() {
+            return Ok(guard);
+        }
+        let stash = root.join(SAFE_STASH);
+        std::fs::create_dir_all(&stash)?;
+        for entry in std::fs::read_dir(&mods)? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with("user_") && name.ends_with(".jar") {
+                std::fs::rename(entry.path(), stash.join(&name))
+                    .with_context(|| format!("безопасный режим: не удалось убрать мод {name}"))?;
+            }
+        }
+        Ok(guard)
+    }
+}
+
+impl Drop for SafeMode {
+    fn drop(&mut self) {
+        let _ = restore_user_mods(&self.root);
+    }
+}
+
+/// Возвращает моды, убранные безопасным режимом. Если мод с таким именем уже поставлен заново, остаётся новый.
+pub fn restore_user_mods(root: &Path) -> Result<()> {
+    let stash = root.join(SAFE_STASH);
+    if !stash.is_dir() {
+        return Ok(());
+    }
+    let mods = root.join("mods");
+    std::fs::create_dir_all(&mods)?;
+    for entry in std::fs::read_dir(&stash)? {
+        let entry = entry?;
+        let target = mods.join(entry.file_name());
+        if target.exists() {
+            std::fs::remove_file(entry.path())?;
+        } else {
+            std::fs::rename(entry.path(), target)?;
+        }
+    }
+    std::fs::remove_dir(&stash)?;
+    Ok(())
+}
+
 /// Профиль запуска из сборки.
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 pub struct Profile {
@@ -349,6 +406,28 @@ mod tests {
         let out = guard(&root, &m, &Rules::default(), &mut child, Duration::from_secs(60), &stop).unwrap();
         assert_eq!(out, GuardOutcome::Stopped);
         assert!(child.try_wait().unwrap().is_some());
+        let _ = std::fs::remove_dir_all(root);
+    }
+}
+
+#[cfg(test)]
+mod safe_mode_tests {
+    use super::*;
+
+    #[test]
+    fn hides_only_player_mods_and_brings_them_back() {
+        let root = std::env::temp_dir().join(format!("void-safe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("mods")).unwrap();
+        for f in ["core.jar", "user_minimap.jar"] {
+            std::fs::write(root.join("mods").join(f), f).unwrap();
+        }
+        let safe = SafeMode::enable(&root).unwrap();
+        assert!(root.join("mods/core.jar").exists(), "мод сборки остаётся");
+        assert!(!root.join("mods/user_minimap.jar").exists(), "мод игрока убран");
+        drop(safe);
+        assert!(root.join("mods/user_minimap.jar").exists());
+        assert!(!root.join(SAFE_STASH).exists());
         let _ = std::fs::remove_dir_all(root);
     }
 }

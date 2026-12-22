@@ -69,7 +69,7 @@ fn default_lang() -> String {
 
 impl Default for UiSettings {
     fn default() -> Self {
-        Self { theme: "dark".into(), accent: "#7c5cff".into(), window: WindowState::default(), sidebar_collapsed: false, hide_incompatible: false, after_launch: default_after(), lang: default_lang(), privacy_accepted: false, channel: default_channel(), pinned: vec![], hidden: vec![] }
+        Self { theme: "dark".into(), accent: "#e6e6e6".into(), window: WindowState::default(), sidebar_collapsed: false, hide_incompatible: false, after_launch: default_after(), lang: default_lang(), privacy_accepted: false, channel: default_channel(), pinned: vec![], hidden: vec![] }
     }
 }
 
@@ -94,7 +94,7 @@ pub struct BuildSettings {
 pub struct Config {
     #[serde(default)]
     pub builds: std::collections::HashMap<String, BuildSettings>,
-    /// Адрес панели, например `https://panel.example`. Переменная окружения `VRPG_PANEL_URL` его переопределяет.
+    /// Адрес панели, например `https://panel.example`. Переменная окружения `VOID_PANEL_URL` его переопределяет.
     #[serde(default)]
     pub panel_url: String,
     #[serde(default)]
@@ -142,13 +142,13 @@ impl Config {
 
     /// Адрес панели с учётом переменной окружения; ошибка, если он нигде не задан.
     pub fn panel_url(&self) -> Result<String> {
-        let from_env = std::env::var("VRPG_PANEL_URL").ok().filter(|s| !s.trim().is_empty());
+        let from_env = std::env::var("VOID_PANEL_URL").ok().filter(|s| !s.trim().is_empty());
         let configured = Some(self.panel_url.clone()).filter(|s| !s.trim().is_empty());
-        // Адрес по умолчанию вшивается при сборке релиза: VRPG_DEFAULT_PANEL_URL=... cargo build --release
-        let built_in = option_env!("VRPG_DEFAULT_PANEL_URL").map(str::to_string).filter(|s| !s.trim().is_empty());
+        // Адрес по умолчанию вшивается при сборке релиза: VOID_DEFAULT_PANEL_URL=... cargo build --release
+        let built_in = option_env!("VOID_DEFAULT_PANEL_URL").map(str::to_string).filter(|s| !s.trim().is_empty());
         let url = from_env.or(configured).or(built_in).unwrap_or_default();
         if url.trim().is_empty() {
-            anyhow::bail!("не задан адрес панели: переменная VRPG_PANEL_URL или поле panel_url в config.json");
+            anyhow::bail!("не задан адрес панели: переменная VOID_PANEL_URL или поле panel_url в config.json");
         }
         Ok(url.trim().to_string())
     }

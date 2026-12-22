@@ -22,9 +22,9 @@ Linux: `bash packaging/linux/build.sh`.
 
 ## Настройки сборки релиза (переменные окружения)
 
-- `VRPG_DEFAULT_PANEL_URL` — адрес панели, вшивается в программу.
-- `VRPG_DEFAULT_UPDATE_URL` — адрес `latest.json` (`{channel}` заменяется на `stable` или `beta`).
-- `VRPG_DEFAULT_UPDATE_KEY` — открытый ключ ed25519 (hex). Файл обновления подписывается закрытым ключом по SHA-256.
+- `VOID_DEFAULT_PANEL_URL` — адрес панели, вшивается в программу.
+- `VOID_DEFAULT_UPDATE_URL` — адрес `latest.json` (`{channel}` заменяется на `stable` или `beta`).
+- `VOID_DEFAULT_UPDATE_KEY` — открытый ключ ed25519 (hex). Файл обновления подписывается закрытым ключом по SHA-256.
 
 Без адреса и ключа обновлений проверка отключена.
 

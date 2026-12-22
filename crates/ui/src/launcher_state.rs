@@ -114,8 +114,8 @@ fn run_link(qt: cxx_qt::CxxQtThread<qobject::Launcher>, cancel: Arc<AtomicBool>)
     let url = server.link_url(client.base());
     let shown = url.clone();
     let _ = qt.queue(move |mut o| o.as_mut().set_link_url(q(&shown)));
-    // VRPG_NO_BROWSER нужна автотестам: ссылку забирают из журнала, браузер не открываем
-    if std::env::var_os("VRPG_NO_BROWSER").is_none() && webbrowser::open(&url).is_err() {
+    // VOID_NO_BROWSER нужна автотестам: ссылку забирают из журнала, браузер не открываем
+    if std::env::var_os("VOID_NO_BROWSER").is_none() && webbrowser::open(&url).is_err() {
         let _ = qt.queue(|mut o| o.as_mut().set_error(q("Браузер не открылся: скопируйте ссылку и откройте её вручную")));
     }
     let code = server.wait_for_code_cancellable(LINK_TIMEOUT, &cancel)?;

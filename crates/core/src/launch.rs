@@ -6,8 +6,8 @@ use anyhow::{Context, Result, bail};
 use std::process::{Child, Command};
 
 /// Имена переменных окружения, которые читает клиентский мод `vrpg_client`.
-pub const ENV_KEY: &str = "VRPG_LAUNCH_KEY";
-pub const ENV_STEAM_ID: &str = "VRPG_STEAM_ID";
+pub const ENV_KEY: &str = "VOID_LAUNCH_KEY";
+pub const ENV_STEAM_ID: &str = "VOID_STEAM_ID";
 
 /// Всё нужное для старта игры.
 #[derive(Debug, PartialEq)]
