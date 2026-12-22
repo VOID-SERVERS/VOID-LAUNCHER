@@ -9,8 +9,9 @@ use crate::game::{CANCELLED, Profile};
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
 use sha1::{Digest, Sha1};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 #[derive(Debug, Clone)]
 pub struct Endpoints {
@@ -201,31 +202,80 @@ fn install_vanilla(net: &Net, dir: &Path, mc: &str, progress: &mut dyn FnMut(u64
     let index: Value = serde_json::from_slice(&std::fs::read(&index_path)?).context("список ресурсов повреждён")?;
     let objects = index["objects"].as_object().context("в списке ресурсов нет objects")?;
 
-    let total = 1 + libs.len() as u64 + objects.len() as u64;
-    let mut done = 0;
-    net.file(str_of(client, "url")?, &client_jar(dir, mc), str_of(client, "sha1")?)?;
+    // Один путь — одна задача: у разных ресурсов бывает общий хэш, и два потока писали бы в один файл.
+    let mut tasks: BTreeMap<PathBuf, Task> = BTreeMap::new();
+    tasks.insert(client_jar(dir, mc), Task::new(str_of(client, "url")?, str_of(client, "sha1")?, None));
     for l in libs {
-        done += 1;
-        progress(done, total);
         let a = &l["downloads"]["artifact"];
-        net.file(str_of(a, "url")?, &safe_join(&dir.join("libraries"), str_of(a, "path")?)?, str_of(a, "sha1")?)?;
+        tasks.insert(safe_join(&dir.join("libraries"), str_of(a, "path")?)?, Task::new(str_of(a, "url")?, str_of(a, "sha1")?, None));
     }
     for o in objects.values() {
-        done += 1;
-        progress(done, total);
         let hash = str_of(o, "hash")?;
         if hash.len() != 40 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
             bail!("недопустимый хэш ресурса");
         }
-        let path = dir.join("assets").join("objects").join(&hash[..2]).join(hash);
-        // ресурсов тысячи: существующие сверяем по размеру, скачанные — по хэшу
-        if std::fs::metadata(&path).map(|m| m.len()).ok() == o["size"].as_u64() {
-            continue;
-        }
-        net.file(&format!("{}/{}/{hash}", net.ep.resources, &hash[..2]), &path, hash)?;
+        let url = format!("{}/{}/{hash}", net.ep.resources, &hash[..2]);
+        tasks.insert(dir.join("assets").join("objects").join(&hash[..2]).join(hash), Task::new(&url, hash, o["size"].as_u64()));
     }
-    progress(total, total);
+    download_all(net, tasks.into_iter().collect(), progress)?;
     Ok(json)
+}
+
+struct Task {
+    url: String,
+    sha1: String,
+    /// Ресурсов тысячи: существующие сверяем по размеру, а не по хэшу (скачанные всегда по хэшу).
+    size: Option<u64>,
+}
+
+impl Task {
+    fn new(url: &str, sha1: &str, size: Option<u64>) -> Self {
+        Self { url: url.into(), sha1: sha1.into(), size }
+    }
+}
+
+/// Файлы мелкие, и по одному они качаются в разы дольше: время уходит на ожидание ответа.
+const PARALLEL: usize = 16;
+
+/// Качает задачи в несколько потоков; после первой ошибки новые не берутся. `progress` зовётся в этом потоке.
+fn download_all(net: &Net, tasks: Vec<(PathBuf, Task)>, progress: &mut dyn FnMut(u64, u64)) -> Result<()> {
+    let total = tasks.len() as u64;
+    let next = AtomicUsize::new(0);
+    let failed = AtomicBool::new(false);
+    let (tx, rx) = std::sync::mpsc::channel::<Result<()>>();
+    std::thread::scope(|scope| {
+        for _ in 0..PARALLEL.min(tasks.len()) {
+            let (tx, tasks, next, failed) = (tx.clone(), &tasks, &next, &failed);
+            scope.spawn(move || {
+                while !failed.load(Ordering::Relaxed) {
+                    let Some((path, task)) = tasks.get(next.fetch_add(1, Ordering::Relaxed)) else { break };
+                    let present = task.size.is_some() && std::fs::metadata(path).map(|m| m.len()).ok() == task.size;
+                    let result = if present { Ok(()) } else { net.file(&task.url, path, &task.sha1) };
+                    if result.is_err() {
+                        failed.store(true, Ordering::Relaxed);
+                    }
+                    if tx.send(result).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        drop(tx);
+        let mut done = 0;
+        let mut first_error = None;
+        for result in rx {
+            match result {
+                Ok(()) => {
+                    done += 1;
+                    progress(done, total);
+                }
+                Err(e) => {
+                    first_error.get_or_insert(e);
+                }
+            }
+        }
+        first_error.map_or(Ok(()), Err)
+    })
 }
 
 /// Запускает официальный установщик NeoForge для клиента.
@@ -445,6 +495,50 @@ mod tests {
         let t = std::time::Instant::now();
         assert_eq!(wait_cancellable(cmd, &stop).unwrap_err().to_string(), CANCELLED);
         assert!(t.elapsed().as_secs() < 10, "процесс не убит");
+    }
+
+    /// Отдаёт `ok` на любой адрес, кроме `/missing`, с задержкой, и считает одновременные запросы.
+    fn slow_server() -> (String, Arc<AtomicUsize>) {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        let peak = Arc::new(AtomicUsize::new(0));
+        let (now, max) = (Arc::new(AtomicUsize::new(0)), peak.clone());
+        std::thread::spawn(move || {
+            for s in l.incoming() {
+                let (mut s, now, max) = (s.unwrap(), now.clone(), max.clone());
+                std::thread::spawn(move || {
+                    let mut buf = [0u8; 4096];
+                    let n = s.read(&mut buf).unwrap_or(0);
+                    let missing = String::from_utf8_lossy(&buf[..n]).starts_with("GET /missing");
+                    max.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    now.fetch_sub(1, Ordering::SeqCst);
+                    let head = if missing { "404 Not Found\r\nContent-Length: 0" } else { "200 OK\r\nContent-Length: 2" };
+                    let _ = write!(s, "HTTP/1.1 {head}\r\nConnection: close\r\n\r\n{}", if missing { "" } else { "ok" });
+                });
+            }
+        });
+        (url, peak)
+    }
+
+    #[test]
+    fn downloads_in_parallel_and_reports_failure() {
+        let (url, peak) = slow_server();
+        let dir = std::env::temp_dir().join(format!("void-parallel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ep = Endpoints { version_manifest: String::new(), resources: String::new(), neoforge_maven: String::new(), mirror: None };
+        let stop = AtomicBool::new(false);
+        let net = Net { http: reqwest::blocking::Client::new(), ep: &ep, stop: &stop };
+        let tasks = |name: &str| (0..40).map(|i| (dir.join(format!("{name}{i}")), Task::new(&format!("{url}/{name}"), &sha1_hex(b"ok"), None))).collect::<Vec<_>>();
+        let mut seen = Vec::new();
+        download_all(&net, tasks("file"), &mut |done, total| seen.push((done, total))).unwrap();
+        assert_eq!(seen.len(), 40);
+        assert_eq!(seen.last(), Some(&(40, 40)));
+        assert_eq!(std::fs::read(dir.join("file39")).unwrap(), b"ok");
+        assert!(peak.load(Ordering::SeqCst) > 4, "одновременных запросов: {}", peak.load(Ordering::SeqCst));
+        let error = download_all(&net, tasks("missing"), &mut |_, _| {}).unwrap_err();
+        assert!(format!("{error:#}").contains("/missing"), "{error:#}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
