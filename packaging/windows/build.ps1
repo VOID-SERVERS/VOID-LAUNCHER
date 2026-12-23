@@ -3,7 +3,7 @@
 # Переменные: QT_DIR (по умолчанию E:\Qt\6.8.3\msvc2022_64), VOID_DEFAULT_PANEL_URL (адрес панели, вшивается в exe).
 param(
   [string]$QtDir = $(if ($env:QT_DIR) { $env:QT_DIR } else { "E:\Qt\6.8.3\msvc2022_64" }),
-  [string]$Version = "0.1.4"
+  [string]$Version = "0.1.5"
 )
 $ErrorActionPreference = "Stop"
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
