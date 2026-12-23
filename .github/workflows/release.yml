@@ -1,0 +1,60 @@
+# Упаковка в черновик релиза: установщик и переносимый zip для Windows.
+# Запуск: тег v<версия из Cargo.toml> или кнопка «Run workflow» в разделе Actions.
+# Черновик виден только участникам репозитория, публикуется вручную.
+# Linux здесь не собирается: .deb на Qt из дистрибутива не запустится с бинарником, собранным под Qt 6.8.
+name: Release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version
+        id: version
+        shell: pwsh
+        run: |
+          $version = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
+          if (-not $version) { throw 'в Cargo.toml нет версии' }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") {
+            throw "тег $env:GITHUB_REF_NAME не совпадает с версией $version в Cargo.toml"
+          }
+          "value=$version" >> $env:GITHUB_OUTPUT
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: 6.8.3
+          cache: true
+      - name: NSIS
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'C:\Program Files (x86)\NSIS\makensis.exe')) { choco install nsis -y --no-progress }
+      - name: Package
+        shell: pwsh
+        env:
+          # переменные репозитория (Settings → Variables) заменяют значения по умолчанию
+          VOID_DEFAULT_PANEL_URL: ${{ vars.VOID_DEFAULT_PANEL_URL || 'https://servers.encdev.uk' }}
+          VOID_DEFAULT_UPDATE_URL: ${{ vars.VOID_DEFAULT_UPDATE_URL }}
+          VOID_DEFAULT_UPDATE_KEY: ${{ vars.VOID_DEFAULT_UPDATE_KEY }}
+        run: |
+          ./packaging/windows/build.ps1 -QtDir $env:QT_ROOT_DIR -Version "${{ steps.version.outputs.value }}"
+          if (-not (Test-Path "dist/VoidLauncher-${{ steps.version.outputs.value }}-setup.exe")) { throw 'установщик не собран' }
+      - name: Draft release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          $tag = "v$env:VERSION"
+          $files = "dist/VoidLauncher-$env:VERSION-setup.exe", "dist/void-launcher-$env:VERSION-windows-portable.zip"
+          $draft = gh release view $tag --json isDraft --jq .isDraft 2>$null
+          if ($draft -eq 'false') { throw "релиз $tag уже опубликован: поднимите версию в Cargo.toml" }
+          if ($draft -eq 'true') { gh release upload $tag $files --clobber }
+          else { gh release create $tag $files --draft --target $env:GITHUB_SHA --title "Void Launcher $env:VERSION" --generate-notes }
+          exit $LASTEXITCODE
