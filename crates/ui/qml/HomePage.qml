@@ -65,6 +65,27 @@ Item {
 
             Text { text: qsTr("Главная"); color: Ui.text; font.pixelSize: 22; font.bold: true }
 
+            // Режим обслуживания: вход на серверы закрыт всем, кроме администраторов
+            Rectangle {
+                visible: Launcher.maintenance.length > 0
+                width: parent.width
+                height: notice.height + 24
+                radius: 12
+                color: Ui.panel
+                border.color: Ui.accent
+                Text {
+                    id: notice
+                    x: 16
+                    y: 12
+                    width: parent.width - 32
+                    text: qsTr("Технические работы: ") + Launcher.maintenance
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                    color: Ui.text
+                    font.pixelSize: 13
+                }
+            }
+
             // Карточка последней сборки
             Rectangle {
                 id: hero

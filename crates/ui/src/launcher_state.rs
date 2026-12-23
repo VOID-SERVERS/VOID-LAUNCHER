@@ -45,6 +45,8 @@ pub mod qobject {
         #[qproperty(QString, site_url, cxx_name = "siteUrl")]
         /// Ссылка на Discord из конфига панели (пусто, если не задана).
         #[qproperty(QString, discord_url, cxx_name = "discordUrl")]
+        /// Сообщение о технических работах на проекте (пусто, если их нет).
+        #[qproperty(QString, maintenance)]
         type Launcher = super::LauncherRust;
 
 
@@ -96,6 +98,7 @@ pub struct LauncherRust {
     link_url: QString,
     error: QString,
     builds_json: QString,
+    maintenance: QString,
     news_json: QString,
     refreshing: bool,
     update_version: QString,
@@ -156,7 +159,9 @@ fn fetch_lists(qt: cxx_qt::CxxQtThread<qobject::Launcher>) {
     std::thread::spawn(move || {
         if let Ok(url) = Config::load().and_then(|c| c.panel_url()) {
             let discord = PanelClient::new(&url).and_then(|c| c.discord_url()).ok().flatten().unwrap_or_default();
+            let maintenance = PanelClient::new(&url).and_then(|c| c.maintenance()).unwrap_or_default();
             let _ = qt.queue(move |mut o| {
+                o.as_mut().set_maintenance(q(&maintenance));
                 o.as_mut().set_site_url(q(url.trim_end_matches('/')));
                 o.as_mut().set_discord_url(q(&discord));
             });

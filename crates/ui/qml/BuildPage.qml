@@ -344,6 +344,8 @@ Item {
                     Text { text: root.build ? (root.loaderName(root.build.loader) + " " + (root.build.loaderVersion || "")) : ""; color: Ui.text; font.pixelSize: 13 }
                     Text { text: qsTr("Java"); color: Ui.muted; font.pixelSize: 13 }
                     Text { text: root.build ? root.build.java : ""; color: Ui.text; font.pixelSize: 13 }
+                    Text { visible: serverNames.visible; text: qsTr("Серверы"); color: Ui.muted; font.pixelSize: 13 }
+                    Text { id: serverNames; visible: text.length > 0; text: root.build && root.build.servers ? root.build.servers.join(", ") : ""; color: Ui.text; font.pixelSize: 13; textFormat: Text.PlainText }
                 }
             }
         }

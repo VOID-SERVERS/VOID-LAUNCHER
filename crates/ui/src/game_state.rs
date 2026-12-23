@@ -300,7 +300,8 @@ fn run_play(qt: &Qt, b: &Build, stop: &AtomicBool, action: Action) -> anyhow::Re
     }
     set_phase(qt, "running", -1.0, String::new());
     outbox::record("launch", &b.slug);
-    let _ = client.event(&token, "launch", &b.slug);
+    // панель собирает по этим событиям, какие версии сборки стоят у игроков
+    let _ = client.event(&token, "launch", &format!("{} {}", b.slug, manifest.revision));
 
     let outcome = game::guard(&root, &manifest, &rules, &mut child, Duration::from_secs(20), stop)?;
     for p in pumps {

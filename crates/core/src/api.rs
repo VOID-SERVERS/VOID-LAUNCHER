@@ -71,6 +71,9 @@ pub struct Build {
     pub main: bool,
     #[serde(default)]
     pub rules: Rules,
+    /// Названия серверов проекта, относящихся к этой сборке.
+    #[serde(default)]
+    pub servers: Vec<String>,
 }
 
 /// Новость проекта.
@@ -162,6 +165,12 @@ impl PanelClient {
             .send()
             .context("панель недоступна")?;
         parse(r)
+    }
+
+    /// Сообщение режима обслуживания; пустая строка — проект работает как обычно.
+    pub fn maintenance(&self) -> Result<String> {
+        let v: serde_json::Value = parse(self.http.get(format!("{}/api/public/status", self.base)).send().context("панель недоступна")?)?;
+        Ok(v["maintenance"].as_str().unwrap_or_default().to_string())
     }
 
     pub fn builds(&self, token: &str) -> Result<Vec<Build>> {
@@ -303,13 +312,14 @@ mod tests {
     #[test]
     fn builds_and_news_parse() {
         let (url, h) = fake_server(vec![
-            (200, r#"{"builds":[{"slug":"void-vrpg","title":"Void VRPG","subtitle":"Void VanillaRPG","description":{"ru":"р","en":""},"mcVersion":"26.4.1","loader":"neoforge","java":25,"main":true,"rules":{"editable":["options.txt"],"locked":[],"bannedMods":["xray"]}}]}"#),
+            (200, r#"{"builds":[{"servers":["Мир 1"],"slug":"void-vrpg","title":"Void VRPG","subtitle":"Void VanillaRPG","description":{"ru":"р","en":""},"mcVersion":"26.4.1","loader":"neoforge","java":25,"main":true,"rules":{"editable":["options.txt"],"locked":[],"bannedMods":["xray"]}}]}"#),
             (200, r#"{"news":[{"id":1,"title":{"ru":"Привет","en":""},"body":{"ru":"т"},"imageUrl":"","linkUrl":"","publishedAt":"2026-12-01T00:00:00Z"}]}"#),
         ]);
         let c = PanelClient::new(&url).unwrap();
         let b = c.builds("t").unwrap();
         assert_eq!((b[0].slug.as_str(), b[0].java_major, b[0].main), ("void-vrpg", 25, true));
         assert_eq!(b[0].rules.banned_mods, vec!["xray"]);
+        assert_eq!(b[0].servers, vec!["Мир 1"]);
         let n = c.news("t", 5).unwrap();
         assert_eq!(localized(&n[0].title, "en"), "Привет");
         assert_eq!(localized(&b[0].description, "en"), "р");
