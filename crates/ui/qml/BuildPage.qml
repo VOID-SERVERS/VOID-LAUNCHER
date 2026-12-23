@@ -105,10 +105,15 @@ Item {
         Column {
             anchors.left: cover.right
             anchors.leftMargin: 18
+            // название и подпись не заезжают под кнопку и прогресс загрузки
+            anchors.right: action.left
+            anchors.rightMargin: 16
             anchors.verticalCenter: parent.verticalCenter
             spacing: 4
-            Text { text: root.build ? root.build.title : ""; color: Ui.text; font.pixelSize: 24; font.bold: true }
+            Text { width: parent.width; elide: Text.ElideRight; text: root.build ? root.build.title : ""; color: Ui.text; font.pixelSize: 24; font.bold: true }
             Text {
+                width: parent.width
+                elide: Text.ElideRight
                 text: root.build ? [root.build.subtitle, root.build.mcVersion ? "Minecraft " + root.build.mcVersion : "", root.build.loader ? root.loaderName(root.build.loader) : ""].filter(function (x) { return x }).join("  ·  ") : ""
                 color: Ui.muted
                 font.pixelSize: 13
@@ -121,7 +126,7 @@ Item {
             anchors.right: parent.right
             anchors.rightMargin: head.banner.length > 0 ? 18 : 0
             anchors.verticalCenter: parent.verticalCenter
-            width: 260
+            width: root.busy ? 260 : 170
             height: 56
 
             AppButton {
