@@ -267,29 +267,34 @@ fn run_play(qt: &Qt, b: &Build, stop: &AtomicBool, action: Action) -> anyhow::Re
         let n = report.restored;
         let _ = qt.queue(move |mut o| o.as_mut().set_message(q(&format!("Восстановлено файлов: {n}"))));
     }
-    if stop.load(Ordering::Relaxed) || action != Action::Play {
+    if stop.load(Ordering::Relaxed) || action == Action::Verify {
         return Ok(());
     }
-    remember_last(&b.slug);
-
-    set_phase(qt, "launching", -1.0, String::new());
-    let steam_id = steam::active_steam_id()?;
-    let prepared = launch::prepare(&client, &token, steam_id)?;
+    // перед игрой ключ берётся до долгих загрузок: без Steam или сайта запускать нечего
+    let prepared = if action == Action::Play {
+        remember_last(&b.slug);
+        set_phase(qt, "launching", -1.0, String::new());
+        Some(launch::prepare(&client, &token, steam::active_steam_id()?)?)
+    } else {
+        None
+    };
+    // «Установить» и «Обновить» ставят всё нужное для игры, а не только файлы сборки
     let runtimes = Config::dir()?.join("runtimes");
     let java = vrpg_core::java::ensure_java(b.java_major, &runtimes, stop, &mut |d, t| set_phase(qt, "java", frac(d, t), String::new()))
         .map_err(|e| anyhow::anyhow!("Не удалось подготовить Java {}: {e:#}", b.java_major))?;
     set_phase(qt, "launching", -1.0, String::new());
-    // живёт до конца функции: после выхода из игры моды игрока возвращаются
-    let _safe = if settings.safe_mode { Some(game::SafeMode::enable(&root)?) } else { None };
     let profile = if root.join("launch.json").is_file() || b.mc_version.is_empty() {
         game::read_profile(&root)?
     } else {
         prepare_minecraft(qt, b, &java, &cfg.panel_url()?, stop)?
     };
+    let Some(prepared) = prepared else { return Ok(()) };
     if stop.load(Ordering::Relaxed) {
         return Ok(());
     }
     set_phase(qt, "launching", -1.0, String::new());
+    // живёт до конца функции: после выхода из игры моды игрока возвращаются
+    let _safe = if settings.safe_mode { Some(game::SafeMode::enable(&root)?) } else { None };
     let mut child = game::start_profile(&root, &profile, &java, &settings, &prepared)?;
     let mut pumps = Vec::new();
     if let Some(o) = child.stdout.take() {

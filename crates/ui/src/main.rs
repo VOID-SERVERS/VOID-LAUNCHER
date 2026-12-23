@@ -1,3 +1,6 @@
+// Без этого Windows открывает рядом с окном лаунчера консоль. Отладочная сборка её сохраняет ради сообщений.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod palette;
 mod content_state;
 mod i18n;

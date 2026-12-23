@@ -285,7 +285,7 @@ pub fn run_neoforge_installer(java: &Path, installer: &Path, dir: &Path, stop: &
     if !profiles.exists() {
         std::fs::write(&profiles, "{\"profiles\":{}}")?;
     }
-    let mut cmd = std::process::Command::new(java);
+    let mut cmd = crate::command(java);
     cmd.arg("-jar").arg(installer).arg("--install-client").arg(dir).current_dir(dir);
     let (ok, stdout) = wait_cancellable(cmd, stop).context("не удалось запустить установщик NeoForge")?;
     if !ok {

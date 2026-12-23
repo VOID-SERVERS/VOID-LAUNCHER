@@ -27,3 +27,17 @@ pub mod store;
 pub mod sync;
 pub mod uninstall;
 pub mod update;
+
+/// Дочерний процесс без окна консоли: у лаунчера своей консоли нет, и без флага Windows открывала бы
+/// новое окно для каждого `java`, `taskkill` или `cmd`.
+pub fn command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    #[allow(unused_mut)]
+    let mut cmd = std::process::Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}

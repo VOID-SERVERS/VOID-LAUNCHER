@@ -335,7 +335,7 @@ impl Initialize for qobject::Launcher {
 fn open_path(p: &std::path::Path) -> std::io::Result<std::process::Child> {
     #[cfg(windows)]
     {
-        std::process::Command::new("cmd").args(["/C", "start", ""]).arg(p).spawn()
+        vrpg_core::command("cmd").args(["/C", "start", ""]).arg(p).spawn()
     }
     #[cfg(not(windows))]
     {

@@ -10,7 +10,7 @@ use crate::sync::{self, Manifest, Plan, Progress, Source};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -257,7 +257,7 @@ pub fn parse_java_major(output: &str) -> Option<u32> {
 }
 
 fn java_major_of(java: &Path) -> Option<u32> {
-    let out = Command::new(java).arg("-version").stdin(Stdio::null()).output().ok()?;
+    let out = crate::command(java).arg("-version").stdin(Stdio::null()).output().ok()?;
     parse_java_major(&String::from_utf8_lossy(&out.stderr)).or_else(|| parse_java_major(&String::from_utf8_lossy(&out.stdout)))
 }
 
@@ -291,7 +291,7 @@ pub fn start(root: &Path, java: &Path, s: &BuildSettings, prepared: &Prepared) -
 
 pub fn start_profile(root: &Path, profile: &Profile, java: &Path, s: &BuildSettings, prepared: &Prepared) -> Result<Child> {
     let args = java_args(root, profile, s, prepared.steam_id)?;
-    Command::new(java)
+    crate::command(java)
         .args(args)
         .current_dir(root)
         .stdin(Stdio::null())
@@ -308,7 +308,7 @@ pub fn start_profile(root: &Path, profile: &Profile, java: &Path, s: &BuildSetti
 fn kill_tree(child: &mut Child) {
     #[cfg(windows)]
     {
-        let _ = Command::new("taskkill").args(["/PID", &child.id().to_string(), "/T", "/F"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        let _ = crate::command("taskkill").args(["/PID", &child.id().to_string(), "/T", "/F"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
     }
     let _ = child.kill();
 }
@@ -358,6 +358,7 @@ pub fn guard(root: &Path, m: &Manifest, rules: &Rules, child: &mut Child, interv
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
     use crate::sync::FileEntry;
 
     #[test]

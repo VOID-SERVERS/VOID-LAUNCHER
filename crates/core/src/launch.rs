@@ -3,7 +3,7 @@
 use crate::api::PanelClient;
 use crate::config::LaunchSettings;
 use anyhow::{Context, Result, bail};
-use std::process::{Child, Command};
+use std::process::Child;
 
 /// Имена переменных окружения, которые читает клиентский мод `vrpg_client`.
 pub const ENV_KEY: &str = "VOID_LAUNCH_KEY";
@@ -41,7 +41,7 @@ pub fn spawn(settings: &LaunchSettings, extra_args: &[String], prepared: &Prepar
     if settings.program.trim().is_empty() {
         bail!("не задана команда запуска игры (launch.program в config.json)");
     }
-    Command::new(&settings.program)
+    crate::command(&settings.program)
         .args(&settings.args)
         .args(extra_args)
         .env(ENV_KEY, &prepared.key)
