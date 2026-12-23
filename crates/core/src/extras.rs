@@ -99,33 +99,52 @@ fn short_hash(data: &[u8]) -> String {
     hex::encode(&Sha256::digest(data)[..8])
 }
 
-/// Сохранённая копия картинки по ссылке. В имени хэши ссылки и содержимого: после замены картинки путь
-/// меняется (иначе окно показало бы старую из своего кэша), а без сети остаётся прежняя копия.
-fn image(fetch: &dyn Fn(&str) -> anyhow::Result<Vec<u8>>, dir: &Path, kind: &str, url: &str) -> Option<PathBuf> {
-    let saved: Vec<PathBuf> = std::fs::read_dir(dir)
+/// Сохранённые копии с данным началом имени.
+fn saved(dir: &Path, prefix: &str) -> Vec<PathBuf> {
+    std::fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
         .map(|f| f.path())
-        .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(&format!("{kind}-"))))
-        .collect();
-    let prefix = format!("{kind}-{}-", short_hash(url.as_bytes()));
-    let mut current = saved.iter().find(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(&prefix))).cloned();
-    if !url.is_empty() {
-        if let Ok(data) = fetch(url) {
-            if let Some(ext) = extension(&data) {
-                let file = dir.join(format!("{prefix}{}.{ext}", short_hash(&data)));
-                if file.is_file() || (std::fs::create_dir_all(dir).is_ok() && std::fs::write(&file, &data).is_ok()) {
-                    current = Some(file);
-                }
-            }
-        }
-    } else {
-        current = None;
-    }
-    for old in saved.iter().filter(|p| Some(*p) != current.as_ref()) {
+        .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(prefix)))
+        .collect()
+}
+
+/// Удаляет копии этого вида, кроме нужной.
+fn prune(dir: &Path, prefix: &str, keep: Option<&Path>) {
+    for old in saved(dir, prefix).iter().filter(|p| Some(p.as_path()) != keep) {
         let _ = std::fs::remove_file(old);
     }
+}
+
+/// Записывает картинку под именем с хэшем содержимого и убирает прежние. Не картинка или сбой записи —
+/// остаётся то, что было сохранено раньше под этим же началом имени.
+fn keep(dir: &Path, prefix: &str, data: &[u8], ext: Option<&str>) -> Option<PathBuf> {
+    let file = ext.map(|ext| dir.join(format!("{prefix}{}.{ext}", short_hash(data))));
+    match file {
+        Some(file) if file.is_file() || (std::fs::create_dir_all(dir).is_ok() && std::fs::write(&file, data).is_ok()) => {
+            prune(dir, prefix, Some(&file));
+            Some(file)
+        }
+        _ => saved(dir, prefix).into_iter().next(),
+    }
+}
+
+/// Сохранённая копия картинки по ссылке. В имени хэши ссылки и содержимого: после замены картинки путь
+/// меняется (иначе окно показало бы старую из своего кэша), а без сети остаётся прежняя копия.
+fn image(fetch: &dyn Fn(&str) -> anyhow::Result<Vec<u8>>, dir: &Path, kind: &str, url: &str) -> Option<PathBuf> {
+    let family = format!("{kind}-");
+    if url.is_empty() {
+        prune(dir, &family, None);
+        return None;
+    }
+    let prefix = format!("{family}{}-", short_hash(url.as_bytes()));
+    let current = match fetch(url) {
+        Ok(data) => keep(dir, &prefix, &data, extension(&data)),
+        Err(_) => saved(dir, &prefix).into_iter().next(),
+    };
+    // копии прежней ссылки больше не нужны
+    prune(dir, &family, current.as_deref());
     current
 }
 
@@ -140,26 +159,21 @@ pub fn load(src: &dyn Source, fetch: &dyn Fn(&str) -> anyhow::Result<Vec<u8>>, c
     if crate::sync::safe_rel(slug).is_err() || slug.contains('/') {
         return e;
     }
-    let file = cache.join(format!("{slug}.png"));
-    match get(src, ".vrpg/cover.png", COVER_LIMIT) {
-        Ok(data) if data.starts_with(b"\x89PNG") => {
-            let _ = std::fs::create_dir_all(cache);
-            if std::fs::read(&file).ok().as_deref() != Some(&data[..]) {
-                let _ = std::fs::write(&file, data);
-            }
-        }
-        Ok(_) => {}
+    let images = cache.join(slug);
+    // обложка из ветки сборки хранится так же, как картинки по ссылке: путь меняется вместе с содержимым
+    let cover = match get(src, ".vrpg/cover.png", COVER_LIMIT) {
+        Ok(data) => keep(&images, "cover-", &data, data.starts_with(b"\x89PNG").then_some("png")),
         // файла в ветке больше нет — убираем и сохранённую копию
         Err(err) if err.to_string().contains("404") => {
-            let _ = std::fs::remove_file(&file);
+            prune(&images, "cover-", None);
+            None
         }
-        Err(_) => {}
-    }
-    let images = cache.join(slug);
+        Err(_) => saved(&images, "cover-").into_iter().next(),
+    };
     if let Some(avatar) = image(fetch, &images, "avatar", &build.avatar_url) {
         e.cover = file_url(&avatar);
-    } else if file.is_file() {
-        e.cover = file_url(&file);
+    } else if let Some(cover) = cover {
+        e.cover = file_url(&cover);
     }
     if let Some(banner) = image(fetch, &images, "banner", &build.banner_url) {
         e.banner = file_url(&banner);
@@ -225,7 +239,7 @@ mod tests {
             (".vrpg/changelog.md", "# Изменения\n\n## 2\n- новое\n\n## 1\n- старое\n".as_bytes().to_vec()),
         ]));
         let e = load(&full, &offline, &dir, &build("void-vrpg", "", ""));
-        assert!(e.cover.starts_with("file:") && e.cover.ends_with("void-vrpg.png"));
+        assert!(e.cover.starts_with("file:") && e.cover.contains("cover-") && e.cover.ends_with(".png"));
         assert_eq!(e.changes, "2\n- новое");
         // обложку убрали из ветки — копия удаляется; не PNG не принимается
         assert_eq!(load(&Fake(HashMap::new()), &offline, &dir, &build("void-vrpg", "", "")), Extras::default());

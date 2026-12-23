@@ -33,6 +33,8 @@ pub mod qobject {
         #[qproperty(QString, builds_json, cxx_name = "buildsJson")]
         /// Новости в JSON (массив).
         #[qproperty(QString, news_json, cxx_name = "newsJson")]
+        /// Растёт после каждого полученного списка: сборки перепроверяются, даже если сам список не изменился.
+        #[qproperty(i32, list_stamp, cxx_name = "listStamp")]
         /// Идёт обновление списка сборок и новостей.
         #[qproperty(bool, refreshing)]
         /// Версия доступного обновления лаунчера (пусто, если нового нет).
@@ -100,6 +102,7 @@ pub struct LauncherRust {
     builds_json: QString,
     maintenance: QString,
     news_json: QString,
+    list_stamp: i32,
     refreshing: bool,
     update_version: QString,
     updating: bool,
@@ -181,6 +184,8 @@ fn fetch_lists(qt: cxx_qt::CxxQtThread<qobject::Launcher>) {
                 Ok((b, n)) => {
                     o.as_mut().set_builds_json(q(&b));
                     o.as_mut().set_news_json(q(&n));
+                    let stamp = o.list_stamp().wrapping_add(1);
+                    o.as_mut().set_list_stamp(stamp);
                 }
                 Err(e) => {
                     if e.downcast_ref::<PanelError>().is_some_and(|p| p.status == 401) {

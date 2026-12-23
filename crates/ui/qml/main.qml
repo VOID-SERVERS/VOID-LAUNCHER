@@ -32,7 +32,11 @@ ApplicationWindow {
         return a.concat(b)
     }
     // статусы сборок (нужны значки обновления в боковом меню)
-    onAllBuildsChanged: { for (var i = 0; i < allBuilds.length; i++) Game.check(JSON.stringify(allBuilds[i])) }
+    // при открытии и по кнопке обновления: статус, картинки и изменения каждой сборки читаются заново
+    Connections {
+        target: Launcher
+        function onListStampChanged() { for (var i = 0; i < win.allBuilds.length; i++) Game.check(JSON.stringify(win.allBuilds[i])) }
+    }
     property var newsList: parseJson(Launcher.newsJson)
     function parseJson(s) {
         try { return s ? JSON.parse(s) : [] } catch (e) { return [] }
