@@ -217,7 +217,7 @@ ApplicationWindow {
 
     Timer {
         id: snapTimer
-        interval: 1500
+        interval: Number(win.argValue("snapwait")) || 1500
         onTriggered: (win.argValue("snaptarget") === "log" ? logWin.contentItem : frame).grabToImage(function (r) {
             r.saveToFile(win.argValue("snapshot"))
             Qt.quit()

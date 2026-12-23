@@ -543,6 +543,7 @@ impl qobject::Game {
         std::thread::spawn(move || {
             if let Ok(src) = source_for(&build) {
                 publish_status(&qt, &build.slug, &src);
+                publish_extras(&qt, &build, &src);
             }
         });
     }
@@ -598,6 +599,9 @@ fn merge_json(old: &str, key: &str, value: &str) -> String {
 }
 
 fn publish_extras(qt: &Qt, build: &Build, src: &dyn Source) {
+    // проверки идут параллельно (список сборок и открытая страница), а кэш картинок на диске один
+    static CACHE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     let Ok(dir) = Config::dir() else { return };
     let extras = vrpg_core::extras::load(src, &vrpg_core::extras::download, &dir.join("covers"), build);
     let Ok(value) = serde_json::to_value(&extras) else { return };
