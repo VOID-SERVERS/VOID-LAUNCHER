@@ -206,12 +206,14 @@ Rectangle {
             Column {
                 anchors.left: cover.right
                 anchors.leftMargin: 10
+                anchors.right: parent.right
+                anchors.rightMargin: 8
                 anchors.verticalCenter: parent.verticalCenter
                 opacity: root.collapsed ? 0 : 1
                 visible: opacity > 0
                 Behavior on opacity { NumberAnimation { duration: 150 } }
-                Text { text: title; color: Ui.text; font.pixelSize: 14; font.bold: true }
-                Text { text: subtitle; color: Ui.muted; font.pixelSize: 11 }
+                ScrollText { width: parent.width; text: title; color: Ui.text; font.pixelSize: 14; font.bold: true }
+                ScrollText { width: parent.width; text: subtitle; color: Ui.muted; font.pixelSize: 11 }
             }
             MouseArea {
                 id: itemArea
