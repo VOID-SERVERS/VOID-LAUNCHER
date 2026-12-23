@@ -39,6 +39,8 @@ pub mod qobject {
         #[qproperty(bool, refreshing)]
         /// Версия доступного обновления лаунчера (пусто, если нового нет).
         #[qproperty(QString, update_version, cxx_name = "updateVersion")]
+        /// Обновление ставится из лаунчера; иначе кнопка открывает страницу «Скачать».
+        #[qproperty(bool, update_auto, cxx_name = "updateAuto")]
         /// Идёт загрузка обновления.
         #[qproperty(bool, updating)]
         /// Последнее обращение к панели удалось.
@@ -105,6 +107,7 @@ pub struct LauncherRust {
     list_stamp: i32,
     refreshing: bool,
     update_version: QString,
+    update_auto: bool,
     updating: bool,
     online: bool,
     site_url: QString,
@@ -211,14 +214,17 @@ impl qobject::Launcher {
     }
 
     pub fn check_update(self: Pin<&mut Self>) {
-        let channel = Config::load().map(|c| c.ui.channel).unwrap_or_default();
-        let Some((url, _)) = vrpg_core::update::endpoint(&channel) else { return };
+        let Some((url, _)) = vrpg_core::update::endpoint() else { return };
         let qt = self.qt_thread();
         std::thread::spawn(move || {
             if let Ok(Some(rel)) = vrpg_core::update::check(&url, env!("CARGO_PKG_VERSION")) {
                 let version = rel.version.clone();
                 *PENDING.lock().unwrap() = Some(rel);
-                let _ = qt.queue(move |mut o| o.as_mut().set_update_version(q(&version)));
+                let auto = vrpg_core::update::install_kind() != vrpg_core::update::Install::Manual;
+                let _ = qt.queue(move |mut o| {
+                    o.as_mut().set_update_auto(auto);
+                    o.as_mut().set_update_version(q(&version));
+                });
             }
         });
     }
@@ -227,22 +233,25 @@ impl qobject::Launcher {
         if *self.updating() {
             return;
         }
-        let channel = Config::load().map(|c| c.ui.channel).unwrap_or_default();
-        let (Some((_, key)), Some(rel)) = (vrpg_core::update::endpoint(&channel), PENDING.lock().unwrap().clone()) else { return };
+        let install = vrpg_core::update::install_kind();
+        if install == vrpg_core::update::Install::Manual {
+            let url = format!("{}/download", self.site_url().to_string().trim_end_matches('/'));
+            let _ = webbrowser::open(&url);
+            return;
+        }
+        let (Some((_, key)), Some(rel)) = (vrpg_core::update::endpoint(), PENDING.lock().unwrap().clone()) else { return };
         self.as_mut().set_updating(true);
         let qt = self.qt_thread();
         std::thread::spawn(move || {
-            let name = rel.url.rsplit('/').next().filter(|n| !n.is_empty()).unwrap_or("void-launcher-update").to_string();
-            let dest = std::env::temp_dir().join(name);
-            let result = vrpg_core::update::download(&rel, &key, &dest);
+            let result = vrpg_core::update::prepare(&rel, &install, &key);
             let _ = qt.queue(move |mut o| {
                 o.as_mut().set_updating(false);
                 match result {
-                    // Установщик запускает сам игрок; лаунчер при этом закрывается, чтобы не мешать замене файлов
-                    Ok(()) => {
-                        let _ = open_path(&dest);
-                        std::process::exit(0);
-                    }
+                    // лаунчер закрывается, чтобы не мешать замене файлов
+                    Ok(file) => match start(&install, &file) {
+                        Ok(_) => std::process::exit(0),
+                        Err(e) => o.as_mut().set_error(q(&user_message(&e.into()))),
+                    },
                     Err(e) => o.as_mut().set_error(q(&user_message(&e))),
                 }
             });
@@ -336,14 +345,10 @@ impl Initialize for qobject::Launcher {
     }
 }
 
-/// Открывает файл программой по умолчанию (для установщика обновления).
-fn open_path(p: &std::path::Path) -> std::io::Result<std::process::Child> {
-    #[cfg(windows)]
-    {
-        vrpg_core::command("cmd").args(["/C", "start", ""]).arg(p).spawn()
-    }
-    #[cfg(not(windows))]
-    {
-        std::process::Command::new("xdg-open").arg(p).spawn()
+/// Запускает скачанное обновление: установщик Windows или новый AppImage.
+fn start(install: &vrpg_core::update::Install, file: &std::path::Path) -> std::io::Result<std::process::Child> {
+    match install {
+        vrpg_core::update::Install::AppImage(_) => std::process::Command::new(file).spawn(),
+        _ => vrpg_core::command("cmd").args(["/C", "start", ""]).arg(file).spawn(),
     }
 }

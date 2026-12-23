@@ -293,7 +293,7 @@ ApplicationWindow {
                             anchors.verticalCenter: parent.verticalCenter
                             primary: true
                             enabled: !Launcher.updating
-                            text: Launcher.updating ? qsTr("Установка…") : qsTr("Обновить")
+                            text: !Launcher.updateAuto ? qsTr("Скачать") : Launcher.updating ? qsTr("Установка…") : qsTr("Обновить")
                             onClicked: Launcher.installUpdate()
                         }
                     }

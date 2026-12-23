@@ -1,6 +1,9 @@
 # Упаковка в черновик релиза: Windows (установщик NSIS и переносимый zip) и Linux (.AppImage, .deb, .pkg.tar.zst).
 # Запуск: тег v<версия из Cargo.toml> или кнопка «Run workflow» в разделе Actions.
 # Черновик виден только участникам репозитория, публикуется вручную.
+# Автообновление: секрет VOID_UPDATE_SIGNING_KEY (закрытый ключ) и переменная VOID_DEFAULT_UPDATE_KEY (открытый),
+# оба создаются `cargo run -p vrpg-core --example update-sign -- keygen <файл>`. Без них релиз не соберётся:
+# из latest.json лаунчеры узнают о новой версии, как только релиз опубликован.
 # .deb собирается на Debian 13 с его Qt 6.8 и ставится на него, Ubuntu 25.04 и новее; на более старых системах нужен AppImage.
 # Каждый Linux-пакет перед релизом ставится или запускается в чистом контейнере.
 name: Release
@@ -15,7 +18,7 @@ permissions:
 # адрес панели и обновлений вшивается в программу; переменные репозитория (Settings → Variables) заменяют значения по умолчанию
 env:
   VOID_DEFAULT_PANEL_URL: ${{ vars.VOID_DEFAULT_PANEL_URL || 'https://servers.encdev.uk' }}
-  VOID_DEFAULT_UPDATE_URL: ${{ vars.VOID_DEFAULT_UPDATE_URL }}
+  VOID_DEFAULT_UPDATE_URL: ${{ vars.VOID_DEFAULT_UPDATE_URL || format('https://github.com/{0}/releases/latest/download/latest.json', github.repository) }}
   VOID_DEFAULT_UPDATE_KEY: ${{ vars.VOID_DEFAULT_UPDATE_KEY }}
 
 jobs:
@@ -170,10 +173,21 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Signing tool
+        run: |
+          sudo apt-get update && sudo apt-get install -y libdbus-1-dev
+          cargo build --release -p vrpg-core --example update-sign
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
+      - name: Update manifest
+        env:
+          VOID_UPDATE_SIGNING_KEY: ${{ secrets.VOID_UPDATE_SIGNING_KEY }}
+          VERSION: ${{ needs.version.outputs.value }}
+        run: target/release/examples/update-sign manifest dist "$VERSION" "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION"
       - name: Draft release
         env:
           GH_TOKEN: ${{ github.token }}
