@@ -71,6 +71,11 @@ pub struct Build {
     pub main: bool,
     #[serde(default)]
     pub rules: Rules,
+    /// Ссылки на картинки, заданные в панели; пустые — не заданы.
+    #[serde(default, rename = "avatarUrl")]
+    pub avatar_url: String,
+    #[serde(default, rename = "bannerUrl")]
+    pub banner_url: String,
     /// Названия серверов проекта, относящихся к этой сборке.
     #[serde(default)]
     pub servers: Vec<String>,

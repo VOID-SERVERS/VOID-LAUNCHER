@@ -518,7 +518,7 @@ impl qobject::Game {
             // После игры или ошибки статус сборки мог измениться
             if let Ok(src) = source_for(&build) {
                 publish_status(&qt, &build.slug, &src);
-                publish_extras(&qt, &build.slug, &src);
+                publish_extras(&qt, &build, &src);
             }
         });
     }
@@ -592,11 +592,11 @@ fn merge_json(old: &str, key: &str, value: &str) -> String {
     serde_json::Value::Object(map).to_string()
 }
 
-fn publish_extras(qt: &Qt, slug: &str, src: &dyn Source) {
+fn publish_extras(qt: &Qt, build: &Build, src: &dyn Source) {
     let Ok(dir) = Config::dir() else { return };
-    let extras = vrpg_core::extras::load(src, &dir.join("covers"), slug);
+    let extras = vrpg_core::extras::load(src, &vrpg_core::extras::download, &dir.join("covers"), build);
     let Ok(value) = serde_json::to_value(&extras) else { return };
-    let slug = slug.to_string();
+    let slug = build.slug.clone();
     let _ = qt.queue(move |mut o| {
         let mut map: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&o.as_ref().extras().to_string()).unwrap_or_default();
         map.insert(slug, value);

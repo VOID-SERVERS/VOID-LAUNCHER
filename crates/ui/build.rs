@@ -24,6 +24,7 @@ fn main() {
         "qml/ReportDialog.qml",
         "qml/RemoveDialog.qml",
         "qml/ScrollText.qml",
+        "qml/RoundedImage.qml",
     ]))
     .qrc_resources([
         "assets/void-logo.svg",

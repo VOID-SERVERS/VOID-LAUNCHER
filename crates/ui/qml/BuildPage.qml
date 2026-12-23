@@ -55,10 +55,30 @@ Item {
         x: 28
         y: 26
         width: parent.width - 56
-        height: 84
+        readonly property string banner: {
+            try {
+                var e = Game.extras ? JSON.parse(Game.extras)[root.build.slug] : null
+                return (e && e.banner) || ""
+            } catch (err) { return "" }
+        }
+        // с баннером шапка выше и получает фон с затемнением под текстом
+        height: banner.length > 0 ? 140 : 84
+
+        RoundedImage { anchors.fill: parent; radius: 14; source: head.banner }
+        Rectangle {
+            anchors.fill: parent
+            radius: 14
+            visible: head.banner.length > 0
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0; color: Qt.rgba(Ui.panel.r, Ui.panel.g, Ui.panel.b, 0.92) }
+                GradientStop { position: 1; color: Qt.rgba(Ui.panel.r, Ui.panel.g, Ui.panel.b, 0.55) }
+            }
+        }
 
         Rectangle {
             id: cover
+            x: head.banner.length > 0 ? 18 : 0
             width: 72
             height: 72
             radius: 16
@@ -99,6 +119,7 @@ Item {
         Item {
             id: action
             anchors.right: parent.right
+            anchors.rightMargin: head.banner.length > 0 ? 18 : 0
             anchors.verticalCenter: parent.verticalCenter
             width: 260
             height: 56

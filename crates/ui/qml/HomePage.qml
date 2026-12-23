@@ -100,6 +100,24 @@ Item {
                 Component.onCompleted: opacity = 1
                 Behavior on opacity { NumberAnimation { duration: 350; easing.type: Easing.OutCubic } }
 
+                RoundedImage {
+                    anchors.fill: parent
+                    anchors.margins: 1
+                    radius: 13
+                    source: (root.currentExtras && root.currentExtras.banner) || ""
+                }
+                // затемнение, чтобы текст читался поверх баннера
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: 1
+                    radius: 13
+                    visible: !!(root.currentExtras && root.currentExtras.banner)
+                    gradient: Gradient {
+                        orientation: Gradient.Horizontal
+                        GradientStop { position: 0; color: Qt.rgba(Ui.panel.r, Ui.panel.g, Ui.panel.b, 0.92) }
+                        GradientStop { position: 1; color: Qt.rgba(Ui.panel.r, Ui.panel.g, Ui.panel.b, 0.45) }
+                    }
+                }
                 Rectangle {
                     anchors.fill: parent
                     radius: parent.radius
