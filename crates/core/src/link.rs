@@ -102,7 +102,7 @@ fn handle(stream: &mut TcpStream, expected_state: &str) -> Option<String> {
     let line = head.lines().next().unwrap_or("");
     let code = parse_callback(line, expected_state);
     let (status, body) = if code.is_some() {
-        ("200 OK", "<!doctype html><meta charset=utf-8><title>VOID VRPG</title><p>Готово. Можно закрыть вкладку и вернуться в лаунчер.</p>")
+        ("200 OK", include_str!("link_done.html"))
     } else {
         ("404 Not Found", "")
     };
