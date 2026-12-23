@@ -5,8 +5,10 @@ pkgrel=1
 pkgdesc="Void Launcher - game launcher for Void Servers"
 arch=('x86_64')
 license=('custom')
-depends=('qt6-base' 'qt6-declarative')
-makedepends=('rust' 'cargo')
+depends=('qt6-base' 'qt6-declarative' 'qt6-svg' 'dbus')
+makedepends=('rust')
+# с LTO из makepkg.conf не линкуется связка Rust и C++ (cxx-qt)
+options=('!lto' '!debug')
 
 build() {
   cd "$startdir/../.."

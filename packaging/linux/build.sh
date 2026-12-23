@@ -32,7 +32,7 @@ Version: $VERSION
 Section: games
 Priority: optional
 Architecture: amd64
-Depends: libqt6quick6, libqt6qml6, qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-layouts, qml6-module-qtquick-window, qml6-module-qt-labs-platform, qml6-module-qtquick-dialogs
+Depends: libqt6quick6 (>= 6.8), libqt6qml6, libqt6widgets6, qt6-qpa-plugins, qt6-svg-plugins, libdbus-1-3, qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-templates, qml6-module-qtquick-layouts, qml6-module-qtquick-window, qml6-module-qtquick-effects, qml6-module-qtquick-dialogs, qml6-module-qt-labs-platform, qml6-module-qtqml-workerscript
 Maintainer: Void Servers <contact@encdev.uk>
 Description: Void Launcher - game launcher for Void Servers
 EOF
@@ -41,9 +41,9 @@ fi
 
 # AppImage (linuxdeploy с плагином Qt должен быть в PATH)
 if command -v linuxdeploy >/dev/null; then
-  QML_SOURCES_PATHS="$ROOT/crates/ui/qml" linuxdeploy --appdir "$DIST" \
+  QML_SOURCES_PATHS="$ROOT/crates/ui/qml" OUTPUT="$ROOT/dist/VoidLauncher-$VERSION-x86_64.AppImage" linuxdeploy --appdir "$DIST" \
     --desktop-file packaging/linux/void-launcher.desktop \
-    --icon-file packaging/linux/icons/void-launcher-256.png \
+    --icon-file packaging/linux/icons/void-launcher-256.png --icon-filename void-launcher \
     --plugin qt --output appimage
 fi
 

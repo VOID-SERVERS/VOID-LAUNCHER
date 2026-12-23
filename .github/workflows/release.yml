@@ -1,7 +1,8 @@
-# Упаковка в черновик релиза: установщик и переносимый zip для Windows.
+# Упаковка в черновик релиза: Windows (установщик NSIS и переносимый zip) и Linux (.AppImage, .deb, .pkg.tar.zst).
 # Запуск: тег v<версия из Cargo.toml> или кнопка «Run workflow» в разделе Actions.
 # Черновик виден только участникам репозитория, публикуется вручную.
-# Linux здесь не собирается: .deb на Qt из дистрибутива не запустится с бинарником, собранным под Qt 6.8.
+# .deb собирается на Debian 13 с его Qt 6.8 и ставится на него, Ubuntu 25.04 и новее; на более старых системах нужен AppImage.
+# Каждый Linux-пакет перед релизом ставится или запускается в чистом контейнере.
 name: Release
 on:
   push:
@@ -9,23 +10,36 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+# адрес панели и обновлений вшивается в программу; переменные репозитория (Settings → Variables) заменяют значения по умолчанию
+env:
+  VOID_DEFAULT_PANEL_URL: ${{ vars.VOID_DEFAULT_PANEL_URL || 'https://servers.encdev.uk' }}
+  VOID_DEFAULT_UPDATE_URL: ${{ vars.VOID_DEFAULT_UPDATE_URL }}
+  VOID_DEFAULT_UPDATE_KEY: ${{ vars.VOID_DEFAULT_UPDATE_KEY }}
 
 jobs:
-  windows:
-    runs-on: windows-latest
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      value: ${{ steps.read.outputs.value }}
     steps:
       - uses: actions/checkout@v4
       - name: Version
-        id: version
-        shell: pwsh
+        id: read
         run: |
-          $version = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
-          if (-not $version) { throw 'в Cargo.toml нет версии' }
-          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") {
-            throw "тег $env:GITHUB_REF_NAME не совпадает с версией $version в Cargo.toml"
-          }
-          "value=$version" >> $env:GITHUB_OUTPUT
+          version=$(sed -n 's/^version *= *"\([^"]*\)".*/\1/p' Cargo.toml | head -n 1)
+          [ -n "$version" ] || { echo 'в Cargo.toml нет версии'; exit 1; }
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "тег $GITHUB_REF_NAME не совпадает с версией $version в Cargo.toml"; exit 1
+          fi
+          echo "value=$version" >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: jurplel/install-qt-action@v4
         with:
@@ -38,23 +52,142 @@ jobs:
       - name: Package
         shell: pwsh
         env:
-          # переменные репозитория (Settings → Variables) заменяют значения по умолчанию
-          VOID_DEFAULT_PANEL_URL: ${{ vars.VOID_DEFAULT_PANEL_URL || 'https://servers.encdev.uk' }}
-          VOID_DEFAULT_UPDATE_URL: ${{ vars.VOID_DEFAULT_UPDATE_URL }}
-          VOID_DEFAULT_UPDATE_KEY: ${{ vars.VOID_DEFAULT_UPDATE_KEY }}
+          VERSION: ${{ needs.version.outputs.value }}
         run: |
-          ./packaging/windows/build.ps1 -QtDir $env:QT_ROOT_DIR -Version "${{ steps.version.outputs.value }}"
-          if (-not (Test-Path "dist/VoidLauncher-${{ steps.version.outputs.value }}-setup.exe")) { throw 'установщик не собран' }
+          ./packaging/windows/build.ps1 -QtDir $env:QT_ROOT_DIR -Version $env:VERSION
+          if (-not (Test-Path "dist/VoidLauncher-$env:VERSION-setup.exe")) { throw 'установщик не собран' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            dist/VoidLauncher-*-setup.exe
+            dist/void-launcher-*-windows-portable.zip
+          if-no-files-found: error
+
+  appimage:
+    needs: version
+    # старая glibc, чтобы AppImage запускался на большем числе систем
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: 6.8.3
+          cache: true
+      - name: Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libdbus-1-dev libgl1-mesa-dev libegl1 libfontconfig1 libxkbcommon-dev libxkbcommon-x11-0 \
+            libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1
+          mkdir -p "$HOME/linuxdeploy"
+          base=https://github.com/linuxdeploy
+          curl -fsSL -o "$HOME/linuxdeploy/linuxdeploy" $base/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          curl -fsSL -o "$HOME/linuxdeploy/linuxdeploy-plugin-qt" $base/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage
+          chmod +x "$HOME"/linuxdeploy/*
+          echo "$HOME/linuxdeploy" >> "$GITHUB_PATH"
+      - name: Package
+        env:
+          VERSION: ${{ needs.version.outputs.value }}
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+          EXTRA_PLATFORM_PLUGINS: libqoffscreen.so
+        run: |
+          export QMAKE="$QT_ROOT_DIR/bin/qmake" LD_LIBRARY_PATH="$QT_ROOT_DIR/lib"
+          bash packaging/linux/build.sh
+          ls -l dist/*.AppImage
+      - name: Starts on a system without Qt
+        run: |
+          docker run --rm -v "$PWD/dist:/dist" -v "$PWD/packaging/linux:/pk" ubuntu:22.04 bash -c '
+            apt-get update -qq && apt-get install -y -qq libgl1 libegl1 libfontconfig1 libfreetype6 libdbus-1-3 libglib2.0-0 libxkbcommon0 >/dev/null
+            APPIMAGE_EXTRACT_AND_RUN=1 bash /pk/smoke.sh /dist/*.AppImage'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: appimage
+          path: dist/*.AppImage
+          if-no-files-found: error
+
+  deb:
+    needs: version
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    steps:
+      - name: Dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git build-essential pkg-config libdbus-1-dev libgl-dev \
+            libxkbcommon-dev qt6-base-dev qt6-declarative-dev
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Package
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.value }}
+          QMAKE: /usr/bin/qmake6
+        run: bash packaging/linux/build.sh
+      - name: Installs and starts
+        run: |
+          # убираем средства разработки: пакет должен сам тянуть всё нужное
+          apt-get remove -y qt6-base-dev qt6-declarative-dev
+          apt-get autoremove -y
+          apt-get install -y --no-install-recommends ./dist/void-launcher_*.deb
+          bash packaging/linux/smoke.sh void-launcher
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb
+          path: dist/*.deb
+          if-no-files-found: error
+
+  arch:
+    needs: version
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - name: Dependencies
+        run: pacman -Syu --noconfirm git rust qt6-base qt6-declarative qt6-svg dbus
+      - uses: actions/checkout@v4
+      - name: Package
+        env:
+          VERSION: ${{ needs.version.outputs.value }}
+        run: |
+          sed -i "s/^pkgver=.*/pkgver=$VERSION/" packaging/linux/PKGBUILD
+          useradd -m builder
+          chown -R builder .
+          runuser -u builder -- bash -c 'cd packaging/linux && makepkg -f --noconfirm'
+          mkdir -p dist && cp packaging/linux/void-launcher-*.pkg.tar.zst dist/
+      - name: Installs and starts
+        run: |
+          pacman -U --noconfirm dist/*.pkg.tar.zst
+          bash packaging/linux/smoke.sh void-launcher
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arch
+          path: dist/*.pkg.tar.zst
+          if-no-files-found: error
+
+  draft:
+    needs: [version, windows, appimage, deb, arch]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
       - name: Draft release
-        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.version.outputs.value }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.version.outputs.value }}
         run: |
-          $tag = "v$env:VERSION"
-          $files = "dist/VoidLauncher-$env:VERSION-setup.exe", "dist/void-launcher-$env:VERSION-windows-portable.zip"
-          $draft = gh release view $tag --json isDraft --jq .isDraft 2>$null
-          if ($draft -eq 'false') { throw "релиз $tag уже опубликован: поднимите версию в Cargo.toml" }
-          if ($draft -eq 'true') { gh release upload $tag $files --clobber }
-          else { gh release create $tag $files --draft --target $env:GITHUB_SHA --title "Void Launcher $env:VERSION" --generate-notes }
-          exit $LASTEXITCODE
+          tag="v$VERSION"
+          (cd dist && sha256sum -- * > ../SHA256SUMS)
+          draft=$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null || true)
+          if [ "$draft" = false ]; then echo "релиз $tag уже опубликован: поднимите версию в Cargo.toml"; exit 1; fi
+          if [ "$draft" = true ]; then
+            gh release upload "$tag" dist/* SHA256SUMS --clobber
+            gh release edit "$tag" --target "$GITHUB_SHA"
+          else
+            gh release create "$tag" dist/* SHA256SUMS --draft --target "$GITHUB_SHA" --title "Void Launcher $VERSION" \
+              --notes "Windows: VoidLauncher-$VERSION-setup.exe. Linux: AppImage; .deb для Debian 13 и Ubuntu 25.04+; .pkg.tar.zst для Arch."
+          fi
