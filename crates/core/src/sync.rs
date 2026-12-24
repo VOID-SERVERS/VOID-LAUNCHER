@@ -18,6 +18,27 @@ pub struct FileEntry {
     pub path: String,
     pub sha256: String,
     pub size: u64,
+    /// Файл лежит не в источнике сборки, а на Modrinth: пусто для обычных файлов.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub url: String,
+}
+
+/// Откуда разрешено брать внешние файлы сборки.
+pub const EXTERNAL_PREFIX: &str = "https://cdn.modrinth.com/";
+
+/// Список внешних файлов в каталоге сборки, из которого строится манифест.
+pub const EXTERNAL_FILE: &str = ".vrpg/external.json";
+
+/// Внешний файл сборки, как он записан в [`EXTERNAL_FILE`].
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct External {
+    pub path: String,
+    pub url: String,
+    pub sha256: String,
+    pub size: u64,
+    /// Проект Modrinth: по нему новая версия заменяет прежнюю.
+    #[serde(default)]
+    pub project: String,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
@@ -38,6 +59,14 @@ pub trait Source {
     fn manifest(&self) -> Result<Manifest>;
     /// Пишет содержимое файла в `out`.
     fn fetch(&self, path: &str, out: &mut dyn Write) -> Result<()>;
+    /// Пишет в `out` внешний файл по его адресу.
+    fn fetch_external(&self, url: &str, _out: &mut dyn Write) -> Result<()> {
+        bail!("этот источник не умеет качать по адресу {url}")
+    }
+    /// Содержимое файла из манифеста, где бы он ни лежал.
+    fn fetch_entry(&self, f: &FileEntry, out: &mut dyn Write) -> Result<()> {
+        if f.url.is_empty() { self.fetch(&f.path, out) } else { self.fetch_external(&f.url, out) }
+    }
 }
 
 /// Источник по HTTP: `<base>/manifest.json` и `<base>/<путь>`.
@@ -79,6 +108,24 @@ impl Source for HttpSource {
         let mut r = self.http.get(url).send().context("источник сборки недоступен")?;
         if !r.status().is_success() {
             bail!("файл {path} не получен (код {})", r.status().as_u16());
+        }
+        std::io::copy(&mut r, out)?;
+        Ok(())
+    }
+
+    fn fetch_external(&self, url: &str, out: &mut dyn Write) -> Result<()> {
+        if !url.starts_with(EXTERNAL_PREFIX) {
+            bail!("недопустимый адрес файла в манифесте: {url}");
+        }
+        // без перенаправлений: иначе проверка адреса ничего не значит
+        let http = reqwest::blocking::Client::builder()
+            .user_agent(concat!("vrpg-launcher/", env!("CARGO_PKG_VERSION")))
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(std::time::Duration::from_secs(600))
+            .build()?;
+        let mut r = http.get(url).send().context("Modrinth недоступен")?;
+        if !r.status().is_success() {
+            bail!("файл с Modrinth не получен (код {})", r.status().as_u16());
         }
         std::io::copy(&mut r, out)?;
         Ok(())
@@ -204,15 +251,35 @@ pub fn generate_manifest(dir: &Path, build: &str, managed: &[String]) -> Result<
     paths.retain(|p| !p.starts_with(".vrpg/") && !p.starts_with(".git/") && p != "manifest.json");
     paths.sort();
     let mut files = Vec::new();
-    let mut rev = Sha256::new();
     for p in paths {
-        safe_rel(&p)?;
         let full = dir.join(safe_rel(&p)?);
         let sha = hash_file(&full)?;
-        rev.update(format!("{p}:{sha}\n"));
-        files.push(FileEntry { size: fs::metadata(&full)?.len(), path: p, sha256: sha });
+        files.push(FileEntry { size: fs::metadata(&full)?.len(), path: p, sha256: sha, url: String::new() });
+    }
+    for e in read_external(dir)? {
+        safe_rel(&e.path)?;
+        if !e.url.starts_with(EXTERNAL_PREFIX) || e.sha256.len() != 64 || !e.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+            bail!("{EXTERNAL_FILE}: неверный адрес или sha256 у {}", e.path);
+        }
+        if files.iter().any(|f| f.path == e.path) {
+            bail!("{} есть и в каталоге сборки, и в {EXTERNAL_FILE}", e.path);
+        }
+        files.push(FileEntry { path: e.path, sha256: e.sha256.to_lowercase(), size: e.size, url: e.url });
+    }
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    let mut rev = Sha256::new();
+    for f in &files {
+        rev.update(format!("{}:{}\n", f.path, f.sha256));
     }
     Ok(Manifest { version: 1, build: build.to_string(), revision: hex(&rev.finalize())[..16].to_string(), managed: managed.to_vec(), files })
+}
+
+pub fn read_external(dir: &Path) -> Result<Vec<External>> {
+    match fs::read_to_string(dir.join(EXTERNAL_FILE)) {
+        Ok(text) => serde_json::from_str(text.trim_start_matches('\u{feff}')).with_context(|| format!("повреждён {EXTERNAL_FILE}")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e).with_context(|| format!("не читается {EXTERNAL_FILE}")),
+    }
 }
 
 /// Сверяет каталог игры с манифестом и строит план. Ничего не меняет на диске.
@@ -315,7 +382,7 @@ impl<W: Write> Write for HashingWriter<W> {
 
 fn download_one(src: &dyn Source, f: &FileEntry, part: &Path) -> Result<()> {
     let mut w = HashingWriter { inner: fs::File::create(part)?, hasher: Sha256::new() };
-    src.fetch(&f.path, &mut w)?;
+    src.fetch_entry(f, &mut w)?;
     w.flush()?;
     let got = hex(&w.hasher.finalize());
     if got != f.sha256.to_lowercase() {
@@ -341,7 +408,7 @@ mod tests {
     }
 
     fn entry(path: &str, data: &[u8]) -> FileEntry {
-        FileEntry { path: path.into(), sha256: hex(&Sha256::digest(data)), size: data.len() as u64 }
+        FileEntry { path: path.into(), sha256: hex(&Sha256::digest(data)), size: data.len() as u64, url: String::new() }
     }
 
     fn tmp(name: &str) -> PathBuf {
@@ -437,6 +504,41 @@ mod tests {
         fs::write(root.join("mods/a.jar"), b"b").unwrap();
         let m2 = generate_manifest(&root, "t", &["mods".to_string()]).unwrap();
         assert_ne!(m1.revision, m2.revision);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn external_files_enter_the_manifest_and_download_by_url() {
+        let dir = tmp("external-src");
+        fs::create_dir_all(dir.join(".vrpg")).unwrap();
+        fs::write(dir.join("a.txt"), b"a").unwrap();
+        let url = format!("{EXTERNAL_PREFIX}data/x/m.jar");
+        let list = vec![External { path: "mods/m.jar".into(), url: url.clone(), sha256: hex(&Sha256::digest(b"mod")), size: 3, project: "x".into() }];
+        fs::write(dir.join(EXTERNAL_FILE), serde_json::to_string(&list).unwrap()).unwrap();
+        let m = generate_manifest(&dir, "t", &["mods".to_string()]).unwrap();
+        assert_eq!(m.files.iter().map(|f| (f.path.as_str(), f.url.as_str())).collect::<Vec<_>>(), vec![("a.txt", ""), ("mods/m.jar", url.as_str())]);
+        assert!(!serde_json::to_string(&m.files[0]).unwrap().contains("url"), "обычные записи не меняются");
+
+        struct Ext(String);
+        impl Source for Ext {
+            fn manifest(&self) -> Result<Manifest> {
+                unreachable!()
+            }
+            fn fetch(&self, path: &str, out: &mut dyn Write) -> Result<()> {
+                assert_eq!(path, "a.txt", "внешний файл не должен запрашиваться из репозитория");
+                Ok(out.write_all(b"a")?)
+            }
+            fn fetch_external(&self, got: &str, out: &mut dyn Write) -> Result<()> {
+                assert_eq!(got, self.0);
+                Ok(out.write_all(b"mod")?)
+            }
+        }
+        let root = tmp("external-game");
+        let p = plan(&root, &m, &Rules::default(), &mut |_| {}).unwrap();
+        apply(&root, &p, &Ext(url), &mut |_| {}).unwrap();
+        assert_eq!(fs::read(root.join("mods/m.jar")).unwrap(), b"mod");
+        assert!(HttpSource::new("https://p").unwrap().fetch_external("https://evil.example/m.jar", &mut Vec::new()).is_err());
+        let _ = fs::remove_dir_all(dir);
         let _ = fs::remove_dir_all(root);
     }
 

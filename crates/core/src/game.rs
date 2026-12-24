@@ -57,6 +57,8 @@ pub struct SyncReport {
     pub restored: usize,
     pub downloaded: usize,
     pub removed: usize,
+    /// Моды игрока, выключенные, потому что такой же мод есть в сборке.
+    pub disabled: Vec<String>,
 }
 
 /// Проверка файлов → удаление лишнего → докачка. В конце повторная сверка: расхождение — ошибка.
@@ -71,7 +73,8 @@ pub fn update(root: &Path, src: &dyn Source, rules: &Rules, progress: &mut dyn F
     }
     write_state(root, &InstallState { revision: m.revision.clone() })?;
     crate::files::save_manifest(root, &m)?;
-    let report = SyncReport { restored: plan.restored, downloaded: plan.download.len(), removed: plan.delete.len() };
+    let disabled = crate::modrinth::disable_duplicates(root, &m)?;
+    let report = SyncReport { restored: plan.restored, downloaded: plan.download.len(), removed: plan.delete.len(), disabled };
     Ok((m, report))
 }
 
@@ -167,6 +170,12 @@ impl Source for Cancellable<'_> {
             bail!(CANCELLED);
         }
         self.inner.fetch(path, &mut CancelWriter { out, stop: self.stop })
+    }
+    fn fetch_external(&self, url: &str, out: &mut dyn std::io::Write) -> Result<()> {
+        if self.stop.load(Ordering::Relaxed) {
+            bail!(CANCELLED);
+        }
+        self.inner.fetch_external(url, &mut CancelWriter { out, stop: self.stop })
     }
 }
 
@@ -385,7 +394,7 @@ mod tests {
 
     fn entry(path: &str, data: &[u8]) -> FileEntry {
         let h: String = Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect();
-        FileEntry { path: path.into(), sha256: h, size: data.len() as u64 }
+        FileEntry { path: path.into(), sha256: h, size: data.len() as u64, url: String::new() }
     }
 
     fn tmp(name: &str) -> PathBuf {
@@ -421,7 +430,7 @@ mod tests {
         let src = source("r1");
         assert_eq!(status(&root, &src.0), BuildStatus::NotInstalled);
         let (_, rep) = update(&root, &src, &Rules::default(), &mut |_| {}).unwrap();
-        assert_eq!(rep, SyncReport { restored: 0, downloaded: 2, removed: 0 });
+        assert_eq!(rep, SyncReport { restored: 0, downloaded: 2, removed: 0, disabled: vec![] });
         assert_eq!(status(&root, &src.0), BuildStatus::Ready);
         assert_eq!(status(&root, &source("r2").0), BuildStatus::UpdateAvailable);
         let _ = std::fs::remove_dir_all(root);
@@ -435,7 +444,7 @@ mod tests {
         std::fs::write(root.join("mods/a.jar"), b"hacked").unwrap();
         std::fs::write(root.join("mods/cheat.jar"), b"x").unwrap();
         let (_, rep) = update(&root, &src, &Rules::default(), &mut |_| {}).unwrap();
-        assert_eq!(rep, SyncReport { restored: 1, downloaded: 1, removed: 1 });
+        assert_eq!(rep, SyncReport { restored: 1, downloaded: 1, removed: 1, disabled: vec![] });
         assert_eq!(std::fs::read(root.join("mods/a.jar")).unwrap(), b"aaa");
         let _ = std::fs::remove_dir_all(root);
     }

@@ -51,6 +51,14 @@ enum Cmd {
         #[arg(long)]
         managed: Vec<String>,
     },
+    /// Добавить версию мода с Modrinth в сборку без самого jar (для мейнтейнера репозитория сборок)
+    AddMod {
+        /// Каталог со сборкой
+        dir: std::path::PathBuf,
+        /// Идентификаторы версий на Modrinth
+        #[arg(required = true)]
+        versions: Vec<String>,
+    },
     /// Привести каталог к эталону из источника: проверка, удаление лишнего, докачка
     Sync {
         /// Адрес источника (каталог с manifest.json)
@@ -105,6 +113,14 @@ fn run() -> Result<()> {
             let m = vrpg_core::sync::generate_manifest(&dir, &build, &managed)?;
             std::fs::write(dir.join("manifest.json"), serde_json::to_string_pretty(&m)?)?;
             println!("manifest.json: {} файлов, ревизия {}", m.files.len(), m.revision);
+            Ok(())
+        }
+        Cmd::AddMod { dir, versions } => {
+            let api = vrpg_core::modrinth::Modrinth::new()?;
+            for id in versions {
+                let e = api.pin_external(&dir, &id)?;
+                println!("{} ({} байт)", e.path, e.size);
+            }
             Ok(())
         }
         Cmd::Sync { source, dir, editable } => {

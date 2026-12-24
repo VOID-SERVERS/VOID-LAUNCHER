@@ -324,6 +324,36 @@ impl Modrinth {
         Ok(())
     }
 
+    /// Добавляет версию мода в список внешних файлов сборки (`.vrpg/external.json`): качает один раз, сверяет
+    /// sha512 с Modrinth и записывает sha256. Прежняя версия того же проекта заменяется.
+    pub fn pin_external(&self, pack: &Path, version_id: &str) -> Result<crate::sync::External> {
+        use sha2::Sha256;
+        let v: Version = self.get(&format!("/version/{version_id}"), &[])?;
+        let f = v.files.iter().find(|f| f.primary).or_else(|| v.files.first()).context("у версии нет файлов")?;
+        let name = safe_file_name(&f.filename)?;
+        if !f.url.starts_with(crate::sync::EXTERNAL_PREFIX) {
+            bail!("файл версии лежит не на Modrinth: {}", f.url);
+        }
+        let r = self.http.get(&f.url).send().context("не удалось скачать файл")?;
+        if !r.status().is_success() {
+            bail!("файл не скачан (код {})", r.status().as_u16());
+        }
+        let data = r.bytes()?;
+        let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+        if hex(&Sha512::digest(&data)) != f.hashes.sha512 {
+            bail!("sha512 не совпала с указанной на Modrinth");
+        }
+        let entry = crate::sync::External { path: format!("mods/{name}"), url: f.url.clone(), sha256: hex(&Sha256::digest(&data)), size: data.len() as u64, project: v.project_id.clone() };
+        let mut list = crate::sync::read_external(pack)?;
+        list.retain(|e| e.project != entry.project && e.path != entry.path);
+        list.push(entry.clone());
+        list.sort_by(|a, b| a.path.cmp(&b.path));
+        let file = pack.join(crate::sync::EXTERNAL_FILE);
+        std::fs::create_dir_all(file.parent().unwrap())?;
+        std::fs::write(file, serde_json::to_string_pretty(&list)? + "\n")?;
+        Ok(entry)
+    }
+
     /// Скачивает и ставит файлы плана. `progress(готово_байт, всего_байт, имя)`. Хэш проверяется до переименования.
     pub fn install(&self, root: &Path, plan: &[Planned], progress: &mut dyn FnMut(u64, u64, &str)) -> Result<()> {
         let total: u64 = plan.iter().map(|p| p.size).sum();
@@ -432,6 +462,47 @@ fn record(root: &Path, item: Installed) -> Result<()> {
     list.retain(|i| i.project_id != item.project_id);
     list.push(item);
     save_list(root, &list)
+}
+
+/// Идентификаторы модов внутри jar (из `META-INF/neoforge.mods.toml`); не jar или без описания — пусто.
+fn mod_ids(jar: &Path) -> Vec<String> {
+    let read = || -> Option<Vec<String>> {
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(jar).ok()?).ok()?;
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut zip.by_name("META-INF/neoforge.mods.toml").ok()?, &mut text).ok()?;
+        let doc: toml_edit::DocumentMut = text.parse().ok()?;
+        let mods = doc.get("mods")?.as_array_of_tables()?;
+        Some(mods.iter().filter_map(|t| t.get("modId")?.as_str().map(str::to_string)).collect())
+    };
+    read().unwrap_or_default()
+}
+
+/// Выключает (не удаляет) моды игрока, чей mod id уже есть в модах сборки: с двумя копиями игра не запустится.
+pub fn disable_duplicates(root: &Path, m: &crate::sync::Manifest) -> Result<Vec<String>> {
+    let Ok(dir) = std::fs::read_dir(root.join("mods")) else { return Ok(Vec::new()) };
+    let user: Vec<std::path::PathBuf> = dir
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("user_") && n.ends_with(".jar")))
+        .collect();
+    if user.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut pack = HashSet::new();
+    for f in m.files.iter().filter(|f| f.path.starts_with("mods/") && f.path.ends_with(".jar")) {
+        pack.extend(mod_ids(&root.join(crate::sync::safe_rel(&f.path)?)));
+    }
+    let mut off = Vec::new();
+    for jar in user {
+        if mod_ids(&jar).iter().any(|id| pack.contains(id)) {
+            let to = disabled_path(&jar);
+            let _ = std::fs::remove_file(&to);
+            std::fs::rename(&jar, &to).context("не удалось выключить дубль мода")?;
+            off.push(jar.file_name().unwrap().to_string_lossy().trim_start_matches("user_").to_string());
+        }
+    }
+    off.sort();
+    Ok(off)
 }
 
 /// Удаляет установленный проект и его файл.
@@ -578,6 +649,27 @@ mod tests {
             assert!(safe_file_name(n).is_err(), "{n}");
         }
         assert!(safe_file_name("ok-1.0.jar").is_ok());
+    }
+
+    fn jar(path: &std::path::Path, id: &str) {
+        let mut z = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+        z.start_file("META-INF/neoforge.mods.toml", zip::write::SimpleFileOptions::default()).unwrap();
+        z.write_all(format!("modLoader=\"javafml\"\n[[mods]]\nmodId=\"{id}\"\n").as_bytes()).unwrap();
+        z.finish().unwrap();
+    }
+
+    #[test]
+    fn player_copy_of_a_pack_mod_is_disabled_not_deleted() {
+        let root = tmp("dups");
+        std::fs::create_dir_all(root.join("mods")).unwrap();
+        jar(&root.join("mods/sodium.jar"), "sodium");
+        jar(&root.join("mods/user_my-sodium.jar"), "sodium");
+        jar(&root.join("mods/user_map.jar"), "map");
+        let entry = crate::sync::FileEntry { path: "mods/sodium.jar".into(), sha256: String::new(), size: 0, url: String::new() };
+        let m = crate::sync::Manifest { version: 1, build: "b".into(), revision: "r".into(), managed: vec![], files: vec![entry] };
+        assert_eq!(disable_duplicates(&root, &m).unwrap(), vec!["my-sodium.jar"]);
+        assert!(root.join("mods/user_my-sodium.jar.disabled").is_file() && root.join("mods/user_map.jar").is_file());
+        assert!(disable_duplicates(&root, &m).unwrap().is_empty());
     }
 
     #[test]

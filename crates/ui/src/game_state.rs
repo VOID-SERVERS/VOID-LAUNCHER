@@ -267,6 +267,11 @@ fn run_play(qt: &Qt, b: &Build, stop: &AtomicBool, action: Action) -> anyhow::Re
         let n = report.restored;
         let _ = qt.queue(move |mut o| o.as_mut().set_message(q(&format!("Восстановлено файлов: {n}"))));
     }
+    if !report.disabled.is_empty() {
+        let names = report.disabled.join(", ");
+        append_log(qt, vec![format!("[лаунчер] выключены ваши моды, такие уже есть в сборке: {names}")]);
+        let _ = qt.queue(move |mut o| o.as_mut().set_message(q(&format!("Выключены ваши копии модов из сборки: {names}"))));
+    }
     if stop.load(Ordering::Relaxed) || action == Action::Verify {
         return Ok(());
     }

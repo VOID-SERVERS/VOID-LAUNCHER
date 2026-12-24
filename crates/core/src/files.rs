@@ -79,7 +79,7 @@ mod tests {
     struct Mem;
     impl Source for Mem {
         fn manifest(&self) -> Result<Manifest> {
-            let f = |p: &str| sync::FileEntry { path: p.into(), sha256: hex::encode(Sha256::digest(b"base")), size: 4 };
+            let f = |p: &str| sync::FileEntry { path: p.into(), sha256: hex::encode(Sha256::digest(b"base")), size: 4, url: String::new() };
             Ok(Manifest { version: 1, build: "b".into(), revision: "r".into(), managed: vec!["mods".into()], files: vec![f("mods/a.jar"), f("options.txt"), f("config/x.toml")] })
         }
         fn fetch(&self, _: &str, out: &mut dyn std::io::Write) -> Result<()> {
