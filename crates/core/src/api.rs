@@ -44,6 +44,9 @@ pub struct Rules {
     pub locked: Vec<String>,
     #[serde(default, rename = "bannedMods")]
     pub banned_mods: Vec<String>,
+    /// Каталоги сверх манифеста, где удаляются лишние файлы (отмечаются в панели).
+    #[serde(default)]
+    pub managed: Vec<String>,
 }
 
 /// Сборка, доступная игроку.

@@ -204,10 +204,31 @@ pub fn glob_match(pattern: &str, path: &str) -> bool {
     rec(&p, &s)
 }
 
-/// Может ли игрок менять файл сборки: `locked` сильнее `editable`.
+/// Насколько точна маска: число знаков без `*` и `?` (каталог `mods/` считается как `mods/**`).
+fn specificity(patterns: &[String], rel: &str) -> Option<usize> {
+    patterns.iter().filter(|p| glob_match(p, rel)).map(|p| p.chars().filter(|c| !matches!(c, '*' | '?')).count()).max()
+}
+
+/// Может ли игрок менять файл сборки: из подходящих масок побеждает самая точная, при равенстве — `locked`.
 /// Действует только на файлы из манифеста — свои файлы игрока `locked` не затрагивает.
+/// Те же правила считает панель (`web/static/rules.js`).
 pub fn keeps_edits(rules: &Rules, rel: &str) -> bool {
-    is_editable(rules, rel) && !rules.locked.iter().any(|p| glob_match(p, rel))
+    match (specificity(&rules.editable, rel), specificity(&rules.locked, rel)) {
+        (Some(e), Some(l)) => e > l,
+        (e, _) => e.is_some(),
+    }
+}
+
+/// Каталоги, где удалять лишнее нельзя ни по какой отметке: там данные игрока.
+const NEVER_CLEANED: [&str; 4] = ["saves", "screenshots", ".vrpg", ".safe-mode"];
+
+/// Каталоги очистки из манифеста и из правил панели; корень и данные игрока отбрасываются.
+pub fn managed_dirs(m: &Manifest, rules: &Rules) -> Vec<String> {
+    let mut dirs: Vec<String> = m.managed.iter().chain(&rules.managed).map(|d| d.replace('\\', "/").trim_end_matches('/').to_string()).collect();
+    dirs.retain(|d| safe_rel(d).is_ok() && !NEVER_CLEANED.iter().any(|n| d.split('/').next().is_some_and(|top| top.eq_ignore_ascii_case(n))));
+    dirs.sort();
+    dirs.dedup();
+    dirs
 }
 
 pub fn is_editable(rules: &Rules, rel: &str) -> bool {
@@ -303,8 +324,8 @@ pub fn plan(root: &Path, m: &Manifest, rules: &Rules, progress: &mut dyn FnMut(P
         }
     }
     progress(Progress::Verifying { done: total, total });
-    for dir in &m.managed {
-        let rel = safe_rel(dir)?;
+    for dir in managed_dirs(m, rules) {
+        let rel = safe_rel(&dir)?;
         let mut found = Vec::new();
         walk(&root.join(&rel), root, &mut found);
         for p in found {
@@ -314,6 +335,7 @@ pub fn plan(root: &Path, m: &Manifest, rules: &Rules, progress: &mut dyn FnMut(P
         }
     }
     plan.delete.sort();
+    plan.delete.dedup();
     Ok(plan)
 }
 
@@ -427,6 +449,32 @@ mod tests {
         assert!(glob_match("resourcepacks/", "resourcepacks/x/y.png"));
         assert!(glob_match("mods/user-?.jar", "mods/user-1.jar"));
         assert!(!glob_match("mods/user-?.jar", "mods/user-12.jar"));
+    }
+
+    /// Те же случаи проверяются в панели (`web/static/rules.js`).
+    #[test]
+    fn most_specific_rule_wins() {
+        let v = |s: &[&str]| s.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let rules = Rules { editable: v(&["config/**", "mods/user_*.jar", "kubejs/a.js", "options.txt"]), locked: v(&["config/core/**", "mods/**", "kubejs/**", "options.txt", "config/core/x.toml#a.b"]), ..Default::default() };
+        for (path, keeps) in [
+            ("config/a.toml", true),
+            ("config/core/x.toml", false),
+            ("mods/sodium.jar", false),
+            ("mods/user_map.jar", true),
+            ("kubejs/a.js", true),
+            ("kubejs/b.js", false),
+            ("options.txt", false),
+            ("other.txt", false),
+        ] {
+            assert_eq!(keeps_edits(&rules, path), keeps, "{path}");
+        }
+    }
+
+    #[test]
+    fn panel_can_add_cleaned_folders_but_not_player_data() {
+        let m = Manifest { version: 1, build: "b".into(), revision: "r".into(), managed: vec!["mods".into()], files: vec![] };
+        let rules = Rules { managed: ["kubejs/", "saves", "Screenshots/x", "", "..", ".vrpg", "mods"].map(String::from).to_vec(), ..Default::default() };
+        assert_eq!(managed_dirs(&m, &rules), vec!["kubejs", "mods"]);
     }
 
     #[test]
