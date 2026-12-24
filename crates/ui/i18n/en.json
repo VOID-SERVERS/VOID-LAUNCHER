@@ -193,5 +193,10 @@
   "Удалить общие данные": "Delete shared data",
   "Удалить общие данные?": "Delete shared data?",
   "Будут удалены файлы Minecraft и Java, скачанные лаунчером. Сборки, миры и настройки останутся. При следующем запуске всё скачается заново.": "Minecraft and Java files downloaded by the launcher will be deleted. Builds, worlds and settings stay. Everything is downloaded again on the next launch.",
-  "Общие данные удалены": "Shared data deleted"
+  "Общие данные удалены": "Shared data deleted",
+  "В лаунчере": "In the launcher",
+  "Сайт проекта": "Project website",
+  "Наш Discord": "Our Discord",
+  "Статус в Discord": "Discord status",
+  "Друзья в Discord видят, что открыт лаунчер, какая сборка запущена и сколько идёт игра.": "Your Discord friends see that the launcher is open, which build is running and for how long."
 }

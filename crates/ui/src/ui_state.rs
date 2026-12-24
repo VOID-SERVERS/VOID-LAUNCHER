@@ -46,6 +46,7 @@ pub mod qobject {
         #[qproperty(QString, last_build, cxx_name = "lastBuild")]
         #[qproperty(bool, notifications)]
         #[qproperty(bool, sounds)]
+        #[qproperty(bool, discord)]
         #[qproperty(QString, channel)]
         /// Общие настройки игры: {memoryMb, jvmArgs, width, height, fullscreen}.
         #[qproperty(QString, game_json, cxx_name = "gameJson")]
@@ -88,6 +89,15 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "applyNotifications"]
         fn apply_notifications(self: Pin<&mut Ui>, on: bool);
+
+        #[qinvokable]
+        #[cxx_name = "applyDiscord"]
+        fn apply_discord(self: Pin<&mut Ui>, on: bool);
+
+        /// Подписи статуса Discord на языке интерфейса.
+        #[qinvokable]
+        #[cxx_name = "setDiscordTexts"]
+        fn set_discord_texts(self: &Ui, idle: &QString, site: &QString, invite: &QString);
 
         #[qinvokable]
         #[cxx_name = "applySounds"]
@@ -158,6 +168,7 @@ pub struct UiRust {
     last_build: QString,
     notifications: bool,
     sounds: bool,
+    discord: bool,
     channel: QString,
     game_json: QString,
     content_w: i32,
@@ -199,6 +210,7 @@ impl Default for UiRust {
             last_build: q(),
             notifications: true,
             sounds: true,
+            discord: true,
             channel: QString::from("stable"),
             game_json: QString::from("{}"),
             content_w: 0,
@@ -324,6 +336,16 @@ impl qobject::Ui {
         update_settings(|u| u.sounds = on);
     }
 
+    pub fn apply_discord(mut self: Pin<&mut Self>, on: bool) {
+        self.as_mut().set_discord(on);
+        vrpg_core::discord::set_enabled(on);
+        update_settings(|u| u.discord = on);
+    }
+
+    pub fn set_discord_texts(&self, idle: &QString, site: &QString, invite: &QString) {
+        vrpg_core::discord::set_texts(vrpg_core::discord::Texts { idle: idle.to_string(), site: site.to_string(), invite: invite.to_string() });
+    }
+
     pub fn play_sound(&self, kind: &QString) {
         if *self.sounds() {
             crate::sound::play(kind.to_string() == "error");
@@ -398,6 +420,8 @@ impl Initialize for qobject::Ui {
         self.as_mut().set_last_build(QString::from(cfg.ui.last_build.as_str()));
         self.as_mut().set_notifications(cfg.ui.notifications);
         self.as_mut().set_sounds(cfg.ui.sounds);
+        self.as_mut().set_discord(cfg.ui.discord);
+        vrpg_core::discord::set_enabled(cfg.ui.discord);
         self.as_mut().set_channel(QString::from(cfg.ui.channel.as_str()));
         self.as_mut().set_game_json(QString::from(game_to_json(&cfg.ui.game).as_str()));
         self.as_mut().set_content_w(cfg.ui.content_w);

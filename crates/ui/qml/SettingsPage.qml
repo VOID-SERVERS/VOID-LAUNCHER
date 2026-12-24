@@ -259,6 +259,8 @@ Flickable {
         Card {
             id: privacy
             title: qsTr("Приватность")
+            Toggle { text: qsTr("Статус в Discord"); checked: Ui.discord; onToggled: function (on) { Ui.applyDiscord(on) } }
+            Text { width: parent.width; wrapMode: Text.WordWrap; color: Ui.muted; font.pixelSize: 12; text: qsTr("Друзья в Discord видят, что открыт лаунчер, какая сборка запущена и сколько идёт игра.") }
             property var sent: []
             property bool open: false
             function kindName(k) { return ({ link: qsTr("привязка устройства"), launch: qsTr("запуск игры"), guard_stop: qsTr("остановка защитой"), report: qsTr("отчёт") })[k] || k }

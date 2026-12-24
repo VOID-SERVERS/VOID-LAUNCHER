@@ -4,7 +4,7 @@
 
 ## Состав
 
-- `crates/core` — привязка устройства, ключ запуска, синхронизация сборки, Java, Modrinth, постпроверка, обновление лаунчера.
+- `crates/core` — привязка устройства, ключ запуска, синхронизация сборки, Java, Modrinth, постпроверка, обновление лаунчера, статус в Discord.
 - `crates/cli` — консольный клиент `vrpg` (link, status, launch, manifest, sync, content, play) для отладки.
 - `crates/ui` — интерфейс (cxx-qt + QML), русский и английский.
 - `packaging` — значок, скрипты Windows (zip и NSIS) и Linux (deb, AppImage, PKGBUILD).

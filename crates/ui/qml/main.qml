@@ -73,6 +73,7 @@ ApplicationWindow {
     }
 
     Component.onCompleted: {
+        sendDiscordTexts()
         restoreGeometry()
         Launcher.checkUpdate()
         var p = argValue("page")
@@ -121,6 +122,11 @@ ApplicationWindow {
 
     // ----- поведение после запуска игры -----
     property bool hiddenForGame: false
+    // подписи статуса Discord меняются вместе с языком интерфейса
+    property string discordTexts: [qsTr("В лаунчере"), qsTr("Сайт проекта"), qsTr("Наш Discord")].join("\n")
+    function sendDiscordTexts() { var t = discordTexts.split("\n"); Ui.setDiscordTexts(t[0], t[1], t[2]) }
+    onDiscordTextsChanged: sendDiscordTexts()
+
     property bool trayWanted: false
 
     function afterStart() {

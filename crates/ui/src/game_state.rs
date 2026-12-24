@@ -304,6 +304,8 @@ fn run_play(qt: &Qt, b: &Build, stop: &AtomicBool, action: Action) -> anyhow::Re
         pumps.push(pump(qt.clone(), e, ""));
     }
     set_phase(qt, "running", -1.0, String::new());
+    // статус держится, пока идёт игра
+    let _presence = vrpg_core::discord::playing(&b.title);
     outbox::record("launch", &b.slug);
     // панель собирает по этим событиям, какие версии сборки стоят у игроков
     let _ = client.event(&token, "launch", &format!("{} {}", b.slug, manifest.revision));

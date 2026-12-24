@@ -12,6 +12,7 @@ pub fn device_name() -> String {
 
 pub mod api;
 pub mod config;
+pub mod discord;
 pub mod extras;
 pub mod files;
 pub mod friendly;
