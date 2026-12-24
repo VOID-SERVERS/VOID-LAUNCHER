@@ -275,6 +275,9 @@ fn run_play(qt: &Qt, b: &Build, stop: &AtomicBool, action: Action) -> anyhow::Re
     if !report.conflicts.is_empty() {
         append_log(qt, vec![format!("[лаунчер] эти настройки поменяли и вы, и сборка, оставлены ваши (версии сборки в .vrpg/conflicts): {}", report.conflicts.join(", "))]);
     }
+    if !report.skipped.is_empty() {
+        append_log(qt, vec![format!("[лаунчер] настройки оставлены как есть, изменения сборки не перенесены: {}", report.skipped.join(", "))]);
+    }
     if stop.load(Ordering::Relaxed) || action == Action::Verify {
         return Ok(());
     }

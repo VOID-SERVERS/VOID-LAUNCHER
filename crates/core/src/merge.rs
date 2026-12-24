@@ -66,6 +66,13 @@ pub fn merge(path: &str, base: Option<&str>, ours: &str, theirs: &str, locked: &
     Some(Merged { text: if ctx.changed { text } else { ours.to_string() }, conflicts: ctx.conflicts })
 }
 
+impl Ctx<'_> {
+    /// Под замком сам ключ или то, что сборка держит внутри него: раздел, удалённый игроком, возвращается.
+    fn holds(&self, path: &str, exists: impl Fn(&str) -> bool) -> bool {
+        self.locked.contains(path) || self.locked.iter().any(|k| k.strip_prefix(path).and_then(|r| r.strip_prefix('.')).is_some_and(&exists))
+    }
+}
+
 fn join(at: &str, key: &str) -> String {
     if at.is_empty() { key.to_string() } else { format!("{at}.{key}") }
 }
@@ -99,7 +106,8 @@ fn json_table(base: Option<&Map<String, Value>>, ours: &mut Map<String, Value>, 
             json_table(inner, o, t, &path, ctx);
             continue;
         }
-        match decide(before, ours.get(&key), theirs, ctx.locked.contains(&path)) {
+        let held = ctx.holds(&path, |rest| theirs.is_some_and(|t| rest.split('.').try_fold(t, |v, k| v.get(k)).is_some()));
+        match decide(before, ours.get(&key), theirs, held) {
             Take::Ours => {}
             Take::Conflict => ctx.conflicts.push(path),
             Take::Theirs => {
@@ -152,7 +160,8 @@ fn toml_table(base: Option<&dyn TableLike>, ours: &mut dyn TableLike, theirs: &d
         let before = base.map(|_| base_item.map(plain));
         let mine = ours.get(&key).map(plain);
         let new = theirs_item.map(plain);
-        match decide(before.as_ref().map(Option::as_ref), mine.as_ref(), new.as_ref(), ctx.locked.contains(&path)) {
+        let held = ctx.holds(&path, |rest| theirs_item.is_some_and(|t| rest.split('.').try_fold(t, |v, k| v.get(k)).is_some()));
+        match decide(before.as_ref().map(Option::as_ref), mine.as_ref(), new.as_ref(), held) {
             Take::Ours => {}
             Take::Conflict => ctx.conflicts.push(path),
             Take::Theirs => {
@@ -283,6 +292,16 @@ mod tests {
         let m = run("config/c.toml", Some(base), ours, theirs, &["g.limit"]);
         assert!(m.text.contains("# radius\nr = 5 # mine\n"), "{}", m.text);
         assert!(m.text.contains("limit = 20") && m.text.contains("k = \"v\""), "{}", m.text);
+    }
+
+    #[test]
+    fn deleted_section_with_a_locked_key_returns() {
+        let base = "{\"a\":{\"b\":1}}";
+        let m = run("c.json", Some(base), "{}", base, &["a.b"]);
+        assert_eq!(serde_json::from_str::<Value>(&m.text).unwrap()["a"]["b"], 1);
+        let m = run("c.toml", Some("[a]\nb = 1\n"), "x = 0\n", "[a]\nb = 1\n", &["a.b"]);
+        assert!(m.text.contains("b = 1"), "{}", m.text);
+        assert_eq!(run("c.json", Some(base), "{}", base, &["a.zz"]).text, "{}");
     }
 
     #[test]

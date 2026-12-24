@@ -89,6 +89,28 @@ mod tests {
     }
 
     #[test]
+    fn update_applies_a_line_lock_when_nothing_else_is_pending() {
+        struct One;
+        impl Source for One {
+            fn manifest(&self) -> Result<Manifest> {
+                let f = sync::FileEntry { path: "options.txt".into(), sha256: hex::encode(Sha256::digest(b"fov:1\n")), size: 6, url: String::new() };
+                Ok(Manifest { version: 1, build: "b".into(), revision: "r".into(), managed: vec![], files: vec![f] })
+            }
+            fn fetch(&self, _: &str, out: &mut dyn std::io::Write) -> Result<()> {
+                Ok(out.write_all(b"fov:1\n")?)
+            }
+        }
+        let root = std::env::temp_dir().join(format!("void-linelock-{}", std::process::id()));
+        let mut rules = Rules { editable: vec!["options.txt".into()], ..Default::default() };
+        game::update(&root, &One, &rules, &mut |_| {}).unwrap();
+        std::fs::write(root.join("options.txt"), "fov:9\n").unwrap();
+        rules.locked.push("options.txt#fov".into());
+        game::update(&root, &One, &rules, &mut |_| {}).unwrap();
+        assert_eq!(std::fs::read_to_string(root.join("options.txt")).unwrap(), "fov:1\n");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn locked_mask_keeps_player_mods() {
         let root = std::env::temp_dir().join(format!("void-locked-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);

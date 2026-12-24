@@ -61,6 +61,8 @@ pub struct SyncReport {
     pub disabled: Vec<String>,
     /// Настройки (`путь#ключ`), которые поменяли и игрок, и сборка: остались значения игрока.
     pub conflicts: Vec<String>,
+    /// Настройки, в которые изменения сборки перенести не удалось.
+    pub skipped: Vec<String>,
 }
 
 /// Проверка файлов → удаление лишнего → докачка. В конце повторная сверка: расхождение — ошибка.
@@ -68,7 +70,7 @@ pub fn update(root: &Path, src: &dyn Source, rules: &Rules, progress: &mut dyn F
     std::fs::create_dir_all(root)?;
     let m = src.manifest()?;
     let plan = sync::plan(root, &m, rules, progress)?;
-    let conflicts = sync::apply(root, &plan, src, progress)?;
+    let merges = sync::apply(root, &plan, src, progress)?;
     let again = sync::plan(root, &m, rules, &mut |_| {})?;
     if !again.is_clean() {
         bail!("файлы сборки не совпали с эталоном после обновления");
@@ -76,7 +78,7 @@ pub fn update(root: &Path, src: &dyn Source, rules: &Rules, progress: &mut dyn F
     write_state(root, &InstallState { revision: m.revision.clone() })?;
     crate::files::save_manifest(root, &m)?;
     let disabled = crate::modrinth::disable_duplicates(root, &m)?;
-    let report = SyncReport { restored: plan.restored, downloaded: plan.download.len(), removed: plan.delete.len(), disabled, conflicts };
+    let report = SyncReport { restored: plan.restored, downloaded: plan.download.len(), removed: plan.delete.len(), disabled, conflicts: merges.conflicts, skipped: merges.skipped };
     Ok((m, report))
 }
 
@@ -432,7 +434,7 @@ mod tests {
         let src = source("r1");
         assert_eq!(status(&root, &src.0), BuildStatus::NotInstalled);
         let (_, rep) = update(&root, &src, &Rules::default(), &mut |_| {}).unwrap();
-        assert_eq!(rep, SyncReport { restored: 0, downloaded: 2, removed: 0, disabled: vec![], conflicts: vec![] });
+        assert_eq!(rep, SyncReport { restored: 0, downloaded: 2, removed: 0, disabled: vec![], conflicts: vec![], skipped: vec![] });
         assert_eq!(status(&root, &src.0), BuildStatus::Ready);
         assert_eq!(status(&root, &source("r2").0), BuildStatus::UpdateAvailable);
         let _ = std::fs::remove_dir_all(root);
@@ -446,7 +448,7 @@ mod tests {
         std::fs::write(root.join("mods/a.jar"), b"hacked").unwrap();
         std::fs::write(root.join("mods/cheat.jar"), b"x").unwrap();
         let (_, rep) = update(&root, &src, &Rules::default(), &mut |_| {}).unwrap();
-        assert_eq!(rep, SyncReport { restored: 1, downloaded: 1, removed: 1, disabled: vec![], conflicts: vec![] });
+        assert_eq!(rep, SyncReport { restored: 1, downloaded: 1, removed: 1, disabled: vec![], conflicts: vec![], skipped: vec![] });
         assert_eq!(std::fs::read(root.join("mods/a.jar")).unwrap(), b"aaa");
         let _ = std::fs::remove_dir_all(root);
     }
