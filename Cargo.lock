@@ -2252,7 +2252,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vrpg-cli"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "anyhow",
  "clap",
@@ -2263,7 +2263,7 @@ dependencies = [
 
 [[package]]
 name = "vrpg-core"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "anyhow",
  "dirs",
@@ -2286,7 +2286,7 @@ dependencies = [
 
 [[package]]
 name = "vrpg-ui"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "anyhow",
  "cxx",
