@@ -9,14 +9,20 @@ mod launcher_state;
 mod sound;
 mod ui_state;
 
-use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QUrl};
+// На Linux части рабочего стола (тема, трей, диалоги) могут создавать виджеты Qt, а им нужен QApplication:
+// с QGuiApplication такая попытка аварийно завершает лаунчер
+#[cfg(windows)]
+use cxx_qt_lib::QGuiApplication as Application;
+#[cfg(not(windows))]
+use cxx_qt_lib_extras::QApplication as Application;
+use cxx_qt_lib::{QQmlApplicationEngine, QUrl};
 
 unsafe extern "C" {
     fn vrpg_theme_title_bars();
 }
 
 fn main() {
-    let mut app = QGuiApplication::new();
+    let mut app = Application::new();
     // SAFETY: приложение уже создано, функция только подписывается на его события
     unsafe { vrpg_theme_title_bars() };
     i18n::install();

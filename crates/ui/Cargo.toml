@@ -19,6 +19,9 @@ cxx-qt-lib = { version = "0.10.0", features = ["qt_qml", "qt_gui"] }
 vrpg-core = { path = "../core" }
 webbrowser = "1"
 
+[target.'cfg(not(windows))'.dependencies]
+cxx-qt-lib-extras = "0.10.0"
+
 [build-dependencies]
 embed-resource = "3"
 cxx-qt-build = "0.10.0"

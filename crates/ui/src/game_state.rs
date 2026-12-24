@@ -555,7 +555,7 @@ impl qobject::Game {
     pub fn set_dir(mut self: Pin<&mut Self>, slug: &QString, dir: &QString) {
         let (slug, dir) = (slug.to_string(), dir.to_string());
         let mut cfg = Config::load().unwrap_or_default();
-        cfg.builds.entry(slug.clone()).or_default().dir = dir.trim().to_string();
+        cfg.builds.entry(slug.clone()).or_default().dir = vrpg_core::config::dir_from_input(&dir);
         if let Ok(p) = Config::path() {
             let _ = cfg.save_to(&p);
         }

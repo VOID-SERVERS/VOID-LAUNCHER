@@ -568,8 +568,7 @@ Item {
         id: folderDialog
         title: qsTr("Папка игры")
         onAccepted: {
-            var p = selectedFolder.toString().replace(/^file:\/\/\//, "")
-            Game.setDir(root.slug, p)
+            Game.setDir(root.slug, selectedFolder.toString())
             Game.check(JSON.stringify(root.build))
         }
     }

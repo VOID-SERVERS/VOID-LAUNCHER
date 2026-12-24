@@ -204,7 +204,7 @@ impl Config {
     /// Каталог игры для сборки: заданный пользователем или каталог лаунчера по умолчанию.
     pub fn build_dir(&self, slug: &str) -> Result<PathBuf> {
         match self.builds.get(slug).map(|b| b.dir.trim()).filter(|d| !d.is_empty()) {
-            Some(d) => Ok(PathBuf::from(d)),
+            Some(d) => Ok(absolute_dir(d, cfg!(unix).then_some(Path::new("/")), &dirs::home_dir().context("не найден домашний каталог")?)),
             None => Ok(Self::dir()?.join("instances").join(slug)),
         }
     }
@@ -226,6 +226,26 @@ impl Config {
 /// Каталог данных переносимого режима для программы из `exe_dir`.
 fn portable_dir(exe_dir: &Path) -> Option<PathBuf> {
     exe_dir.join("portable.flag").is_file().then(|| exe_dir.join("data"))
+}
+
+/// Папка игры из поля ввода или из окна выбора: окно отдаёт адрес `file://…`.
+pub fn dir_from_input(text: &str) -> String {
+    let text = text.trim();
+    let from_url = text.starts_with("file:").then(|| url::Url::parse(text).ok()?.to_file_path().ok()).flatten();
+    from_url.map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| text.to_string())
+}
+
+/// Делает путь к папке игры абсолютным: игра запускается из неё же, и относительный путь удвоился бы.
+/// Версии до 0.1.7 на Linux сохраняли выбранную папку без начального `/`.
+fn absolute_dir(dir: &str, top: Option<&Path>, home: &Path) -> PathBuf {
+    let path = Path::new(dir);
+    if path.is_absolute() {
+        return path.to_path_buf();
+    }
+    match (top, path.components().next()) {
+        (Some(top), Some(first)) if top.join(first).is_dir() => top.join(path),
+        _ => home.join(path),
+    }
 }
 
 #[cfg(test)]
@@ -295,5 +315,26 @@ mod tests {
         std::fs::write(&path, "{не json").unwrap();
         assert!(Config::load_from(&path).is_err());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn game_dir_is_always_absolute() {
+        let base = std::env::temp_dir().join(format!("vrpg-dir-{}", std::process::id()));
+        let (top, home) = (base.join("top"), base.join("home"));
+        std::fs::create_dir_all(top.join("mnt")).unwrap();
+        // путь, потерявший начальный слеш
+        assert_eq!(absolute_dir("mnt/HDD/game", Some(&top), &home), top.join("mnt/HDD/game"));
+        assert_eq!(absolute_dir("games/void", Some(&top), &home), home.join("games/void"));
+        assert_eq!(absolute_dir("mnt/game", None, &home), home.join("mnt/game"));
+        let full = base.join("full");
+        assert_eq!(absolute_dir(&full.to_string_lossy(), Some(&top), &home), full);
+    }
+
+    #[test]
+    fn folder_dialog_url_becomes_a_path() {
+        let dir = std::env::temp_dir().join("void папка игры");
+        let url = url::Url::from_file_path(&dir).unwrap();
+        assert_eq!(dir_from_input(url.as_str()), dir.to_string_lossy());
+        assert_eq!(dir_from_input("  /mnt/HDD/game "), "/mnt/HDD/game");
     }
 }
