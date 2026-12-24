@@ -150,6 +150,8 @@ pub struct Plan {
     pub restored: usize,
     /// Файлы игрока, оставленные нетронутыми по правилам.
     pub kept: usize,
+    /// Настройки игрока, в которые надо перенести изменения сборки, и ключи под замком.
+    pub merge: Vec<(FileEntry, HashSet<String>)>,
 }
 
 impl Plan {
@@ -318,6 +320,14 @@ pub fn plan(root: &Path, m: &Manifest, rules: &Rules, progress: &mut dyn FnMut(P
             plan.download.push(f.clone());
         } else if keeps_edits(rules, &rel) {
             plan.kept += 1;
+            if crate::merge::mergeable(&rel) {
+                let locked = locked_keys(rules, &rel);
+                let base = root.join(BASE_DIR).join(safe_rel(&rel)?);
+                let applied = base.is_file() && hash_file(&base)? == f.sha256.to_lowercase();
+                if !applied || !locked.is_empty() {
+                    plan.merge.push((f.clone(), locked));
+                }
+            }
         } else if hash_file(&full)? != f.sha256.to_lowercase() {
             plan.restored += 1;
             plan.download.push(f.clone());
@@ -339,8 +349,62 @@ pub fn plan(root: &Path, m: &Manifest, rules: &Rules, progress: &mut dyn FnMut(P
     Ok(plan)
 }
 
+/// Копии версий сборки, от которых считается, что менял игрок.
+const BASE_DIR: &str = ".vrpg/base";
+/// Версии сборки для файлов, где игрок и сборка поменяли одно и то же.
+const CONFLICT_DIR: &str = ".vrpg/conflicts";
+
+/// Ключи файла под замком: записи `путь#ключ` в `locked`.
+fn locked_keys(rules: &Rules, rel: &str) -> HashSet<String> {
+    rules.locked.iter().filter_map(|p| p.split_once('#')).filter(|(path, _)| glob_match(path, rel)).map(|(_, key)| key.to_string()).collect()
+}
+
+/// Пишет файл целиком или никак.
+fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    fs::write(&tmp, data)?;
+    fs::rename(&tmp, path).with_context(|| format!("не удалось записать {}", path.display()))
+}
+
+/// Переносит изменения сборки в настройки игрока. Возвращает конфликты в виде `путь#ключ`.
+fn merge_one(root: &Path, f: &FileEntry, locked: &HashSet<String>, src: &dyn Source) -> Result<Vec<String>> {
+    let rel = safe_rel(&f.path)?;
+    let full = root.join(&rel);
+    let base_path = root.join(BASE_DIR).join(&rel);
+    let base = fs::read(&base_path).ok();
+    let theirs = match &base {
+        Some(data) if hex(&Sha256::digest(data)) == f.sha256.to_lowercase() => data.clone(),
+        _ => {
+            let mut data = Vec::new();
+            src.fetch_entry(f, &mut data).with_context(|| format!("не удалось скачать {}", f.path))?;
+            if hex(&Sha256::digest(&data)) != f.sha256.to_lowercase() {
+                bail!("контрольная сумма {} не совпала", f.path);
+            }
+            data
+        }
+    };
+    let ours = fs::read(&full)?;
+    let (Ok(ours_text), Ok(theirs_text)) = (std::str::from_utf8(&ours), std::str::from_utf8(&theirs)) else { return Ok(Vec::new()) };
+    let base_text = base.as_deref().and_then(|b| std::str::from_utf8(b).ok());
+    // не разобрался — файл игрока остаётся как есть, а база не меняется
+    let Some(merged) = crate::merge::merge(&f.path, base_text, ours_text, theirs_text, locked) else { return Ok(Vec::new()) };
+    if merged.text.as_bytes() != ours.as_slice() {
+        write_atomic(&full, merged.text.as_bytes())?;
+    }
+    if !merged.conflicts.is_empty() {
+        write_atomic(&root.join(CONFLICT_DIR).join(&rel), &theirs)?;
+    }
+    write_atomic(&base_path, &theirs)?;
+    Ok(merged.conflicts.iter().map(|key| format!("{}#{key}", f.path)).collect())
+}
+
 /// Выполняет план: удаляет лишнее и докачивает недостающее с проверкой хэша.
-pub fn apply(root: &Path, plan: &Plan, src: &dyn Source, progress: &mut dyn FnMut(Progress)) -> Result<()> {
+/// Возвращает конфликты слияния настроек (`путь#ключ`).
+pub fn apply(root: &Path, plan: &Plan, src: &dyn Source, progress: &mut dyn FnMut(Progress)) -> Result<Vec<String>> {
     let total = plan.delete.len();
     for (i, rel) in plan.delete.iter().enumerate() {
         progress(Progress::Removing { done: i, total });
@@ -380,10 +444,18 @@ pub fn apply(root: &Path, plan: &Plan, src: &dyn Source, progress: &mut dyn FnMu
             fs::remove_file(&full)?;
         }
         fs::rename(&part, &full)?;
+        if crate::merge::mergeable(&f.path) {
+            write_atomic(&root.join(BASE_DIR).join(safe_rel(&f.path)?), &fs::read(&full)?)?;
+        }
         done_bytes += f.size;
     }
     progress(Progress::Downloading { done_bytes, total_bytes, file: String::new() });
-    Ok(())
+    let mut conflicts = Vec::new();
+    for (f, locked) in &plan.merge {
+        // настройки игрока — не причина не пустить в игру: не вышло сейчас, перенесётся в следующий раз
+        conflicts.extend(merge_one(root, f, locked, src).unwrap_or_default());
+    }
+    Ok(conflicts)
 }
 
 struct HashingWriter<W: Write> {
@@ -475,6 +547,30 @@ mod tests {
         let m = Manifest { version: 1, build: "b".into(), revision: "r".into(), managed: vec!["mods".into()], files: vec![] };
         let rules = Rules { managed: ["kubejs/", "saves", "Screenshots/x", "", "..", ".vrpg", "mods"].map(String::from).to_vec(), ..Default::default() };
         assert_eq!(managed_dirs(&m, &rules), vec!["kubejs", "mods"]);
+    }
+
+    #[test]
+    fn player_settings_receive_build_changes() {
+        let root = tmp("merge");
+        let manifest = |data: &[u8]| Manifest { version: 1, build: "b".into(), revision: "r".into(), managed: vec![], files: vec![entry("options.txt", data)] };
+        let source = |data: &[u8]| MemSource(HashMap::from([("options.txt".to_string(), data.to_vec())]));
+        let run = |data: &[u8], rules: &Rules| {
+            let p = plan(&root, &manifest(data), rules, &mut |_| {}).unwrap();
+            let conflicts = apply(&root, &p, &source(data), &mut |_| {}).unwrap();
+            (fs::read_to_string(root.join("options.txt")).unwrap(), conflicts)
+        };
+        let rules = Rules { editable: vec!["options.txt".into()], ..Default::default() };
+        assert_eq!(run(b"fov:1\ngamma:1\n", &rules).0, "fov:1\ngamma:1\n");
+        fs::write(root.join("options.txt"), "fov:9\ngamma:1\n").unwrap();
+        let (text, conflicts) = run(b"fov:2\ngamma:2\n", &rules);
+        assert_eq!((text.as_str(), conflicts), ("fov:9\ngamma:2\n", vec!["options.txt#fov".to_string()]));
+        assert_eq!(fs::read_to_string(root.join(".vrpg/conflicts/options.txt")).unwrap(), "fov:2\ngamma:2\n");
+        // применённую версию повторно не качают и не сливают
+        assert!(plan(&root, &manifest(b"fov:2\ngamma:2\n"), &rules, &mut |_| {}).unwrap().merge.is_empty());
+        // замок на строке возвращает значение сборки и без новой версии
+        let locked = Rules { locked: vec!["options.txt#fov".into()], ..rules.clone() };
+        assert_eq!(run(b"fov:2\ngamma:2\n", &locked).0, "fov:2\ngamma:2\n");
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]

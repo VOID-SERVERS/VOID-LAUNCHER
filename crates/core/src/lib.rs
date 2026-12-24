@@ -23,6 +23,7 @@ pub mod java;
 pub mod launch;
 pub mod modrinth;
 pub mod link;
+pub mod merge;
 pub mod steam;
 pub mod store;
 pub mod sync;
