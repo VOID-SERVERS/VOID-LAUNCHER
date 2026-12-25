@@ -86,19 +86,17 @@ Item {
             color: Ui.panel2
             border.color: Ui.line
             Text { anchors.centerIn: parent; visible: art.status !== Image.Ready; text: root.build ? root.build.title.charAt(0).toUpperCase() : ""; color: Ui.text; font.pixelSize: 30; font.bold: true }
-            Image {
+            RoundedImage {
                 id: art
                 anchors.fill: parent
-                anchors.margins: 5
+                anchors.margins: 1
+                radius: 15
                 source: {
                     try {
                         var e = Game.extras ? JSON.parse(Game.extras)[root.build.slug] : null
                         return (e && e.cover) || ""
                     } catch (err) { return "" }
                 }
-                fillMode: Image.PreserveAspectCrop
-                clip: true
-                asynchronous: true
                 sourceSize: Qt.size(144, 144)
             }
         }

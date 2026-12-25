@@ -127,7 +127,7 @@ Item {
                         GradientStop { position: 1; color: "transparent" }
                     }
                 }
-                Image {
+                RoundedImage {
                     id: heroArt
                     anchors.left: parent.left
                     anchors.leftMargin: 20
@@ -135,9 +135,7 @@ Item {
                     width: status === Image.Ready ? 130 : 0
                     height: 130
                     source: (root.currentExtras && root.currentExtras.cover) || ""
-                    fillMode: Image.PreserveAspectCrop
-                    clip: true
-                    asynchronous: true
+                    radius: 16
                     sourceSize: Qt.size(260, 260)
                 }
                 Column {

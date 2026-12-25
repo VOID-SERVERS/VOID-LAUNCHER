@@ -182,14 +182,12 @@ Rectangle {
                 border.color: Ui.line
                 // буква видна, пока обложки нет
                 Text { anchors.centerIn: parent; visible: art.status !== Image.Ready; text: title.charAt(0).toUpperCase(); color: Ui.text; font.pixelSize: 16; font.bold: true }
-                Image {
+                RoundedImage {
                     id: art
                     anchors.fill: parent
-                    anchors.margins: 3
+                    anchors.margins: 1
+                    radius: 7
                     source: (root.extras[key] && root.extras[key].cover) || ""
-                    fillMode: Image.PreserveAspectCrop
-                    clip: true
-                    asynchronous: true
                     sourceSize: Qt.size(68, 68)
                 }
                 Rectangle {
