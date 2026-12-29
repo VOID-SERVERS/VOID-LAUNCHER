@@ -16,6 +16,10 @@ use std::path::Path;
 
 /// Все пути, что когда-либо приходили со сборкой: оставшийся от прежней версии файл — не «положенный игроком».
 const HISTORY_FILE: &str = ".vrpg/pack-history.json";
+/// Файлы сборки меняет кто-то один: запуск (до выхода из игры), установка или подхват. Иначе подхват принял бы
+/// за «положенное игроком» ещё не записанные в манифест файлы обновления.
+pub static WORK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 const OFF_FILE: &str = ".vrpg/off.json";
 /// Какая из нескольких версий выбрана (чтобы выключение и включение её не меняли).
 const CHOSEN_FILE: &str = ".vrpg/chosen.json";
@@ -379,16 +383,54 @@ pub fn remember_pack(root: &Path, m: &Manifest) -> Result<()> {
     Ok(())
 }
 
+/// Что появилось от сборки и от самого лаунчера.
+fn ours(root: &Path, manifest: Manifest) -> HashSet<String> {
+    let mut ours = read_history(root);
+    ours.extend(manifest.files.into_iter().map(|f| f.path));
+    ours.extend(list_installed(root).into_iter().map(|i| i.path));
+    ours
+}
+
+/// Положенное игроком вручную (пути без `.disabled`).
+fn foreign(root: &Path, ours: &HashSet<String>) -> Vec<String> {
+    let mut out = Vec::new();
+    for (dir, _) in KINDS {
+        let mut found = Vec::new();
+        sync::walk(&root.join(dir.trim_end_matches('/')), root, &mut found);
+        out.extend(found.into_iter().map(|p| p.strip_suffix(".disabled").unwrap_or(&p).to_string()).filter(|p| kind_of(p).is_some() && !ours.contains(p)));
+    }
+    out
+}
+
+/// Когда Modrinth не ответил: положенные моды выключаются под именем `user_…`, чтобы очистка их не удалила.
+/// Узнаются и включаются при следующем удачном подхвате или переключателем.
+pub fn park_unchecked(root: &Path) -> Result<Vec<String>> {
+    let Some(manifest) = read_manifest(root) else { return Ok(Vec::new()) };
+    let mut parked = Vec::new();
+    for path in foreign(root, &ours(root, manifest)) {
+        let Some(name) = path.strip_prefix("mods/").filter(|n| !n.starts_with("user_")) else { continue };
+        let full = root.join(sync::safe_rel(&path)?);
+        let to = disabled_path(&root.join(sync::safe_rel(&format!("mods/user_{name}"))?));
+        if full.is_file() && !to.exists() {
+            std::fs::rename(full, to).context("не удалось отложить мод")?;
+            parked.push(name.to_string());
+        }
+    }
+    Ok(parked)
+}
+
 /// Берёт на учёт то, что игрок сам положил в папки и что есть на Modrinth: название, версия, удаление и
 /// обновления — как у поставленного из лаунчера. Мод получает имя `user_…`, иначе запуск счёл бы его лишним;
 /// не подходящий сборке кладётся выключенным. Неизвестное Modrinth не трогается.
 pub fn adopt(root: &Path, m: &Modrinth, rules: &Rules, mc: &str, loader: &str, banned: &[String]) -> Result<Vec<String>> {
     // до первой установки сборки не отличить своё от её файлов
     let Some(manifest) = read_manifest(root) else { return Ok(Vec::new()) };
+    let ours = ours(root, manifest);
+    // без положенного вручную в сеть не ходим: обычный запуск не должен ждать Modrinth
+    if foreign(root, &ours).is_empty() {
+        return Ok(Vec::new());
+    }
     ids::identify(root, m)?;
-    let mut ours = read_history(root);
-    ours.extend(manifest.files.into_iter().map(|f| f.path));
-    ours.extend(list_installed(root).into_iter().map(|i| i.path));
     let found: Vec<(String, ids::Known)> = ids::known(root)
         .into_iter()
         .filter(|(path, _)| !ours.contains(path) && kind_of(path).is_some())
@@ -706,6 +748,23 @@ mod tests {
         assert!(root.join("mods/user_map.jar.disabled").is_file() && root.join("mods/user_xray.jar.disabled").is_file());
         assert!(set_enabled(&root, &rules, "mods/user_map.jar", true).is_err());
         set_enabled(&root, &open, "mods/user_map.jar", true).unwrap();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+
+    #[test]
+    fn a_dropped_mod_survives_when_modrinth_is_down() {
+        let root = tmp("offline");
+        let rules = crate::modrinth::with_user_areas(Rules::default());
+        let v1 = Pack(vec![("mods/core.jar", jar("core", "1"))]);
+        game::update(&root, &v1, &rules, &mut |_| {}).unwrap();
+        let dead = crate::modrinth::Modrinth::with_base("http://127.0.0.1:1").unwrap();
+        assert!(adopt(&root, &dead, &rules, "26.4.1", "neoforge", &[]).unwrap().is_empty(), "нечего подхватывать — сеть не нужна");
+        std::fs::write(root.join("mods/dropped.jar"), jar("map", "1")).unwrap();
+        assert!(adopt(&root, &dead, &rules, "26.4.1", "neoforge", &[]).is_err());
+        assert_eq!(park_unchecked(&root).unwrap(), ["dropped.jar"]);
+        game::update(&root, &v1, &rules, &mut |_| {}).unwrap();
+        assert!(root.join("mods/user_dropped.jar.disabled").is_file());
         let _ = std::fs::remove_dir_all(root);
     }
 

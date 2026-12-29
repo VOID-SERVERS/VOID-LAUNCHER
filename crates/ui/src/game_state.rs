@@ -259,11 +259,18 @@ fn run_play(qt: &Qt, b: &Build, stop: &AtomicBool, action: Action) -> anyhow::Re
 
     set_phase(qt, "checking", -1.0, String::new());
     game::restore_user_mods(&root)?; // на случай, если прошлый запуск в безопасном режиме оборвался
-    // своё из Modrinth берётся на учёт раньше, чем очистка сочтёт его лишним; без сети пропускается
-    if let Ok(m) = vrpg_core::modrinth::Modrinth::new().map(|m| m.blocking(&b.rules)) {
-        match vrpg_core::content::adopt(&root, &m, &rules, &b.mc_version, &b.loader, &b.rules.banned_mods) {
-            Ok(taken) if !taken.is_empty() => append_log(qt, vec![format!("[лаунчер] ваши файлы с Modrinth взяты на учёт: {}", taken.join(", "))]),
-            _ => {}
+    // до конца игры файлы сборки никто другой не меняет
+    let _work = vrpg_core::content::WORK.lock().unwrap_or_else(|e| e.into_inner());
+    // своё из Modrinth берётся на учёт раньше, чем очистка сочтёт его лишним
+    let adopted = vrpg_core::modrinth::Modrinth::new().and_then(|m| vrpg_core::content::adopt(&root, &m.blocking(&b.rules), &rules, &b.mc_version, &b.loader, &b.rules.banned_mods));
+    match adopted {
+        Ok(taken) if !taken.is_empty() => append_log(qt, vec![format!("[лаунчер] ваши файлы с Modrinth взяты на учёт: {}", taken.join(", "))]),
+        Ok(_) => {}
+        Err(e) => {
+            let parked = vrpg_core::content::park_unchecked(&root)?;
+            if !parked.is_empty() {
+                append_log(qt, vec![format!("[лаунчер] Modrinth не ответил ({e:#}), положенные вами моды выключены до проверки: {}", parked.join(", "))]);
+            }
         }
     }
     let (manifest, report) = game::update_cancellable(&root, &src, &rules, &mut |p| on_progress(qt, p), stop)?;

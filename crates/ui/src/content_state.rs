@@ -305,6 +305,7 @@ impl qobject::Content {
         let qt = self.qt_thread();
         std::thread::spawn(move || {
             let r = (|| -> anyhow::Result<()> {
+                let _work = content::WORK.lock().unwrap_or_else(|e| e.into_inner());
                 let root = root_of(&b).ok_or_else(|| anyhow::anyhow!("не найдена папка сборки"))?;
                 let m = Modrinth::new()?;
                 let qt2 = qt.clone();
@@ -348,7 +349,11 @@ impl qobject::Content {
             // потом узнаём новые файлы на Modrinth и показываем их версии
             if let (Some(root), Ok(m)) = (root_of(&b), Modrinth::new()) {
                 // в том числе положенное игроком в папку вручную
-                if content::adopt(&root, &m, &rules_of(&b), &b.mc_version, &b.loader, &b.rules.banned_mods).is_ok() && ids::identify(&root, &m).is_ok() {
+                // пока идёт запуск, игра или установка, файлы не трогаем
+                if let Ok(_work) = content::WORK.try_lock() {
+                    let _ = content::adopt(&root, &m, &rules_of(&b), &b.mc_version, &b.loader, &b.rules.banned_mods);
+                }
+                if ids::identify(&root, &m).is_ok() {
                     publish_installed(&qt, &b);
                 }
             }

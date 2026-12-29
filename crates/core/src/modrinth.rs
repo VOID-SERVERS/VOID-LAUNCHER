@@ -515,6 +515,9 @@ impl Modrinth {
         let mut out = Vec::new();
         for i in installed.iter().filter(|i| !i.disabled) {
             let Some(v) = self.best_version(i.kind, &i.project_id, mc, loader)? else { continue };
+            if !i.date.is_empty() && v.date_published <= i.date {
+                continue;
+            }
             // новая версия уже скачана (пусть и не выбрана) — это не обновление
             if installed.iter().any(|x| x.project_id == i.project_id && x.version == v.version_number) {
                 continue;
