@@ -394,7 +394,7 @@ impl qobject::Content {
     pub fn remove(mut self: Pin<&mut Self>, build_json: &QString, path: &QString) {
         let Some(b) = parse_build(build_json) else { return };
         if let Some(root) = root_of(&b) {
-            if let Err(e) = modrinth::uninstall_file(&root, &path.to_string()) {
+            if let Err(e) = content::remove(&root, &path.to_string()) {
                 self.as_mut().set_error(q(&format!("{e:#}")));
             }
         }

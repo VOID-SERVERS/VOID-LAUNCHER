@@ -115,7 +115,7 @@ mod tests {
     fn locked_mask_keeps_player_mods() {
         let root = std::env::temp_dir().join(format!("void-locked-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let rules = crate::modrinth::with_user_areas(Rules { locked: vec!["mods/**".into()], ..Default::default() });
+        let rules = crate::modrinth::with_user_areas(Rules { locked: vec!["mods/**".into()], allow_unknown_mods: true, ..Default::default() });
         game::update(&root, &Mem, &rules, &mut |_| {}).unwrap();
         std::fs::write(root.join("mods/user_x.jar"), "mine").unwrap();
         std::fs::write(root.join("mods/user_y.jar.disabled"), "mine").unwrap();

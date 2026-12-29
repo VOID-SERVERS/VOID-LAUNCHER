@@ -37,6 +37,7 @@ Item {
         var r = build && build.rules ? build.rules : {}
         return !(k === "mod" ? r.noUserMods : k === "resourcepack" ? r.noUserResourcepacks : r.noUserShaders)
     }
+    readonly property bool unknownAllowed: !!(build && build.rules && build.rules.allowUnknownMods) && allows("mod")
     readonly property bool anyAllowed: allows("mod") || allows("resourcepack") || allows("shader")
     function count(k) { return items.filter(function (i) { return i.kind === k }).length }
 
@@ -142,6 +143,7 @@ Item {
                         elide: Text.ElideMiddle
                         textFormat: Text.PlainText
                         text: (row.modelData.version || row.modelData.path.split("/").pop()) + (row.modelData.enabled ? "" : "  ·  " + qsTr("выключен"))
+                            + (!row.modelData.unknown ? "" : "  ·  " + (root.unknownAllowed ? qsTr("не с Modrinth") : qsTr("не с Modrinth, в этой сборке запрещён")))
                         color: Ui.muted
                         font.pixelSize: 11
                     }
@@ -173,7 +175,7 @@ Item {
                     anchors.right: parent.right
                     anchors.rightMargin: removeBtn.visible ? removeBtn.width + 24 : 14
                     anchors.verticalCenter: parent.verticalCenter
-                    enabled: !root.locked && !row.modelData.locked
+                    enabled: !root.locked && !row.modelData.locked && (!row.modelData.unknown || root.unknownAllowed)
                     opacity: row.modelData.locked ? 0.4 : 1
                     checked: row.modelData.enabled
                     onToggled: function (on) { Content.setFileEnabled(JSON.stringify(root.build), row.modelData.path, on) }

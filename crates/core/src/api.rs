@@ -68,6 +68,9 @@ pub struct Rules {
     pub no_user_resourcepacks: bool,
     #[serde(default, rename = "noUserShaders")]
     pub no_user_shaders: bool,
+    /// Разрешены ли моды, которых нет на Modrinth.
+    #[serde(default, rename = "allowUnknownMods")]
+    pub allow_unknown_mods: bool,
 }
 
 impl Rules {

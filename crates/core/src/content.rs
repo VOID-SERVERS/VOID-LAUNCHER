@@ -40,8 +40,10 @@ pub struct Item {
     pub enabled: bool,
     /// Идентификатор проекта на Modrinth, если файл узнан.
     pub project_id: String,
-    /// Поставлен из лаунчера: можно удалить.
+    /// Свой файл, известный лаунчеру: можно удалить.
     pub removable: bool,
+    /// Свой мод, которого нет на Modrinth.
+    pub unknown: bool,
     /// Все скачанные версии, новые сверху; пусто, если версия одна.
     pub versions: Vec<Choice>,
     #[serde(skip)]
@@ -87,6 +89,7 @@ fn files(root: &Path, rules: &Rules) -> Vec<Item> {
     let pack: HashSet<String> = read_manifest(root).map(|m| m.files.into_iter().map(|f| f.path.replace('\\', "/")).collect()).unwrap_or_default();
     let installed = list_installed(root);
     let known = ids::known(root);
+    let unknown = unknown_mods(root);
     let mut paths: HashSet<String> = pack.iter().filter(|p| kind_of(p).is_some()).cloned().collect();
     for (dir, _) in KINDS {
         let mut found = Vec::new();
@@ -128,7 +131,8 @@ fn files(root: &Path, rules: &Rules) -> Vec<Item> {
                 locked: from_pack && !sync::keeps_edits(rules, &path),
                 pack: from_pack,
                 project_id: record.map(|i| i.project_id.clone()).or_else(|| found.map(|k| k.project_id.clone())).unwrap_or_default(),
-                removable: record.is_some() && !from_pack,
+                removable: !from_pack && (record.is_some() || unknown.contains(&path)),
+                unknown: !from_pack && unknown.contains(&path),
                 versions: Vec::new(),
                 date,
                 mod_id,
@@ -299,10 +303,34 @@ pub fn apply_off(root: &Path, m: &Manifest, rules: &Rules) -> Result<()> {
     write_off(root, &off)
 }
 
+/// Свои моды, происхождение которых неизвестно: не из сборки, не из лаунчера и не узнаны на Modrinth.
+fn unknown_mods(root: &Path) -> HashSet<String> {
+    let known = ids::known(root);
+    let mut ours = read_history(root);
+    ours.extend(read_manifest(root).into_iter().flat_map(|m| m.files).map(|f| f.path));
+    ours.extend(list_installed(root).into_iter().map(|i| i.path));
+    foreign(root, &ours).into_iter().filter(|p| p.starts_with("mods/") && !known.contains_key(p)).collect()
+}
+
+/// Удаляет свой файл игрока.
+pub fn remove(root: &Path, path: &str) -> Result<()> {
+    if !unknown_mods(root).contains(path) {
+        return crate::modrinth::uninstall_file(root, path);
+    }
+    let full = root.join(sync::safe_rel(path)?);
+    for file in [disabled_path(&full), full] {
+        if file.is_file() {
+            std::fs::remove_file(file).context("не удалось удалить файл")?;
+        }
+    }
+    Ok(())
+}
+
 /// Пути файлов, чей проект, версия или mod id запрещены сборкой.
 fn banned_files(root: &Path, rules: &Rules) -> HashSet<String> {
+    let strangers = if rules.allow_unknown_mods { HashSet::new() } else { unknown_mods(root) };
     if rules.banned_mods.is_empty() && rules.banned_versions.is_empty() {
-        return HashSet::new();
+        return strangers;
     }
     let mut out: HashSet<String> = ids::known(root).into_iter().filter(|(_, k)| rules.bans(&k.project_id) || rules.bans_version(&k.version_id)).map(|(p, _)| p).collect();
     out.extend(list_installed(root).into_iter().filter(|i| rules.bans(&i.project_id) || rules.bans(&i.slug)).map(|i| i.path));
@@ -313,6 +341,7 @@ fn banned_files(root: &Path, rules: &Rules) -> HashSet<String> {
             out.insert(p);
         }
     }
+    out.extend(strangers);
     out
 }
 
@@ -419,6 +448,26 @@ pub fn park_unchecked(root: &Path) -> Result<Vec<String>> {
     Ok(parked)
 }
 
+/// Положенное вручную и неизвестное Modrinth: получает имя `user_…`, чтобы очистка его не удалила. Выключается,
+/// если сборка такие моды не принимает.
+fn take_unknown(root: &Path, rules: &Rules) -> Result<Vec<String>> {
+    let allowed = rules.allows_own("mod") && rules.allow_unknown_mods;
+    let mut taken = Vec::new();
+    for path in unknown_mods(root) {
+        let Some(name) = path.strip_prefix("mods/").filter(|n| !n.starts_with("user_")) else { continue };
+        let full = root.join(sync::safe_rel(&path)?);
+        let from = if full.is_file() { full.clone() } else { disabled_path(&full) };
+        let target = root.join(sync::safe_rel(&format!("mods/user_{name}"))?);
+        let to = if allowed && full.is_file() { target.clone() } else { disabled_path(&target) };
+        if !target.exists() && !disabled_path(&target).exists() {
+            std::fs::rename(from, to).context("не удалось взять мод на учёт")?;
+            taken.push(name.to_string());
+        }
+    }
+    taken.sort();
+    Ok(taken)
+}
+
 /// Берёт на учёт то, что игрок сам положил в папки и что есть на Modrinth: название, версия, удаление и
 /// обновления — как у поставленного из лаунчера. Мод получает имя `user_…`, иначе запуск счёл бы его лишним;
 /// не подходящий сборке кладётся выключенным. Неизвестное Modrinth не трогается.
@@ -435,8 +484,9 @@ pub fn adopt(root: &Path, m: &Modrinth, rules: &Rules, mc: &str, loader: &str, b
         .into_iter()
         .filter(|(path, _)| !ours.contains(path) && kind_of(path).is_some())
         .collect();
+    let strangers = take_unknown(root, rules)?;
     if found.is_empty() {
-        return Ok(Vec::new());
+        return Ok(strangers);
     }
     // подходит ли версия сборке, известно только из ответа по файлу
     let mut hashes = Vec::new();
@@ -481,6 +531,7 @@ pub fn adopt(root: &Path, m: &Modrinth, rules: &Rules, mc: &str, loader: &str, b
         }
         taken.push(p.title.clone());
     }
+    taken.extend(strangers);
     if !taken.is_empty() {
         ids::identify(root, m)?;
     }
@@ -682,7 +733,7 @@ mod tests {
     #[test]
     fn forbidden_own_content_is_switched_off_not_deleted() {
         let root = tmp("forbid");
-        let open = crate::modrinth::with_user_areas(Rules::default());
+        let open = crate::modrinth::with_user_areas(Rules { allow_unknown_mods: true, ..Default::default() });
         let v1 = Pack(vec![("mods/core.jar", jar("core", "1"))]);
         game::update(&root, &v1, &open, &mut |_| {}).unwrap();
         std::fs::create_dir_all(root.join("resourcepacks/folder")).unwrap();
@@ -719,11 +770,11 @@ mod tests {
         let url = hashes_server(vec![(jar("map", "1"), "MAP", "1", "26.4.1"), (jar("old", "1"), "OLD", "1", "1.20")]);
         let m = crate::modrinth::Modrinth::with_base(&url).unwrap();
         let taken = adopt(&root, &m, &rules, "26.4.1", "neoforge", &[]).unwrap();
-        assert_eq!(taken, ["Title MAP", "Title OLD"]);
+        assert_eq!(taken, ["Title MAP", "Title OLD", "unknown.jar"]);
         game::update(&root, &v1, &rules, &mut |_| {}).unwrap();
         assert!(root.join("mods/user_dropped.jar").is_file(), "подхваченный мод переживает запуск");
         assert!(root.join("mods/user_old.jar.disabled").is_file(), "не та версия игры — выключен");
-        assert!(!root.join("mods/unknown.jar").exists(), "неизвестное очищается, как и раньше");
+        assert!(root.join("mods/user_unknown.jar.disabled").is_file(), "неизвестное сохраняется выключенным");
         assert!(list(&root, &rules).iter().any(|r| r.title == "Title MAP" && r.removable));
         // файл сборки своим не считается, даже когда из неё убран
         assert!(read_history(&root).contains("mods/core.jar"));
@@ -765,6 +816,38 @@ mod tests {
         assert_eq!(park_unchecked(&root).unwrap(), ["dropped.jar"]);
         game::update(&root, &v1, &rules, &mut |_| {}).unwrap();
         assert!(root.join("mods/user_dropped.jar.disabled").is_file());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+
+    #[test]
+    fn unknown_mods_follow_the_switch() {
+        let root = tmp("unknown");
+        let strict = crate::modrinth::with_user_areas(Rules::default());
+        let allow = Rules { allow_unknown_mods: true, ..strict.clone() };
+        let v1 = Pack(vec![("mods/core.jar", jar("core", "1"))]);
+        game::update(&root, &v1, &strict, &mut |_| {}).unwrap();
+        std::fs::write(root.join("mods/mine.jar"), jar("mine", "1")).unwrap();
+        let m = crate::modrinth::Modrinth::with_base(&hashes_server(vec![])).unwrap();
+
+        assert_eq!(adopt(&root, &m, &allow, "26.4.1", "neoforge", &[]).unwrap(), ["mine.jar"]);
+        game::update(&root, &v1, &allow, &mut |_| {}).unwrap();
+        assert!(root.join("mods/user_mine.jar").is_file());
+        assert!(list(&root, &allow).iter().any(|r| r.unknown && r.removable && r.enabled));
+
+        // галочку сняли: мод остаётся, но не загружается
+        game::update(&root, &v1, &strict, &mut |_| {}).unwrap();
+        assert!(root.join("mods/user_mine.jar.disabled").is_file());
+        assert!(set_enabled(&root, &strict, "mods/user_mine.jar", true).is_err());
+        set_enabled(&root, &allow, "mods/user_mine.jar", true).unwrap();
+
+        // запрет по mod id действует и при разрешённых неизвестных
+        let banned = Rules { banned_mods: vec!["mine".into()], ..allow.clone() };
+        game::update(&root, &v1, &banned, &mut |_| {}).unwrap();
+        assert!(root.join("mods/user_mine.jar.disabled").is_file());
+
+        remove(&root, "mods/user_mine.jar").unwrap();
+        assert!(!root.join("mods/user_mine.jar.disabled").exists());
         let _ = std::fs::remove_dir_all(root);
     }
 

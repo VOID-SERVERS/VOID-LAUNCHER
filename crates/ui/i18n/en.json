@@ -257,5 +257,7 @@
   "обновлён ": "updated ",
   "Скрывать установленные": "Hide installed",
   "Закреплено сборкой": "Locked by the build",
-  "Включить эту версию": "Use this version"
+  "Включить эту версию": "Use this version",
+  "не с Modrinth": "not from Modrinth",
+  "не с Modrinth, в этой сборке запрещён": "not from Modrinth, not allowed in this build"
 }
