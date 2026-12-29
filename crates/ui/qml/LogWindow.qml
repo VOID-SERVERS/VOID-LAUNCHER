@@ -6,6 +6,8 @@ import org.voidservers.launcher
 // Небольшое окно журнала игры: показывается вместо главного окна после запуска (режим по умолчанию).
 Window {
     id: root
+    // без этого окно принадлежит главному, а пока то скрыто, Windows не показывает журнал в панели задач
+    transientParent: null
     width: 720
     height: 460
     minimumWidth: 480
