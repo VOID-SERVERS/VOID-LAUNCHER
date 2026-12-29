@@ -11,6 +11,7 @@ Item {
     property var items: []
     signal install(string kind)
     signal showPlan()
+    signal viewProject(string kind, string id)
     signal kindPicked(string kind)
     // диалог открываем только когда есть что подтверждать
     property bool checking: false
@@ -113,6 +114,13 @@ Item {
                 radius: 10
                 color: Ui.panel
                 border.color: Ui.line
+                // своё из Modrinth открывается на странице проекта
+                MouseArea {
+                    anchors.fill: parent
+                    enabled: row.modelData.project_id.length > 0
+                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    onClicked: root.viewProject(row.modelData.kind, row.modelData.project_id)
+                }
                 Column {
                     x: 14
                     anchors.verticalCenter: parent.verticalCenter

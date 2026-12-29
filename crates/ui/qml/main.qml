@@ -323,6 +323,7 @@ ApplicationWindow {
                         tab: win.argValue("tab") || "overview"
                         demoContent: win.argValue("opencontent") !== ""
                         startTab: win.argValue("tab")
+                        startProject: win.argValue("project")
                         build: {
                             var slug = win.page.substring(6)
                             for (var i = 0; i < win.buildList.length; i++)

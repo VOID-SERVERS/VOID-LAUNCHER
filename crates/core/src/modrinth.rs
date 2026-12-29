@@ -97,6 +97,111 @@ pub struct SearchResult {
     pub total: u64,
 }
 
+/// Страница проекта для просмотра в окне установки.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct Page {
+    pub id: String,
+    pub slug: String,
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    /// Полное описание в Markdown, уже без картинок и HTML.
+    #[serde(default)]
+    pub body: String,
+    #[serde(default)]
+    pub project_type: String,
+    #[serde(default)]
+    pub downloads: u64,
+    #[serde(default)]
+    pub followers: u64,
+    #[serde(default)]
+    pub categories: Vec<String>,
+    #[serde(default)]
+    pub loaders: Vec<String>,
+    #[serde(default)]
+    pub game_versions: Vec<String>,
+    #[serde(default)]
+    pub client_side: String,
+    #[serde(default)]
+    pub server_side: String,
+    #[serde(default)]
+    pub updated: String,
+    #[serde(default)]
+    pub icon_url: Option<String>,
+    #[serde(default, skip_serializing)]
+    pub gallery: Vec<Picture>,
+    /// Пути к скачанным картинкам галереи (PNG в кэше).
+    #[serde(default)]
+    pub pictures: Vec<String>,
+    #[serde(default)]
+    pub icon_path: String,
+    #[serde(default)]
+    pub compatible: bool,
+    #[serde(default)]
+    pub banned: bool,
+    #[serde(default)]
+    pub installed: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Picture {
+    pub url: String,
+    #[serde(default)]
+    pub featured: bool,
+    #[serde(default)]
+    pub ordering: i64,
+}
+
+/// Убирает из описания картинки и HTML: окно не должно само ходить по чужим адресам из текста автора.
+pub fn plain_markdown(body: &str) -> String {
+    let chars: Vec<char> = body.chars().take(30_000).collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        // HTML: теги и комментарии
+        if c == '<' && chars.get(i + 1).is_some_and(|n| n.is_ascii_alphabetic() || *n == '/' || *n == '!') {
+            let comment = chars[i..].starts_with(&['<', '!', '-', '-']);
+            let end = (i + 1..chars.len()).find(|&j| chars[j] == '>' && (!comment || chars[..j].ends_with(&['-', '-'])));
+            if let Some(end) = end {
+                let tag: String = chars[i + 1..end].iter().collect::<String>().to_ascii_lowercase();
+                if tag.starts_with("br") || tag.starts_with("/p") || tag.starts_with("/h") || tag.starts_with("/div") {
+                    out.push('\n');
+                }
+                i = end + 1;
+                continue;
+            }
+        }
+        // `![подпись](адрес)` и `![подпись][метка]`
+        if c == '!' && chars.get(i + 1) == Some(&'[') {
+            if let Some(close) = (i + 2..chars.len()).find(|&j| chars[j] == ']') {
+                let until = match chars.get(close + 1) {
+                    Some('(') => Some(')'),
+                    Some('[') => Some(']'),
+                    _ => None,
+                };
+                if let Some(until) = until {
+                    if let Some(end) = (close + 2..chars.len()).find(|&j| chars[j] == until) {
+                        i = end + 1;
+                        continue;
+                    }
+                }
+            }
+            // незаконченная запись: без `!` она не станет картинкой
+            i += 1;
+            continue;
+        }
+        out.push(c);
+        i += 1;
+    }
+    // ссылки, от которых остался один адрес (значки-кнопки)
+    while let Some(start) = out.find("[](") {
+        let Some(len) = out[start..].find(')') else { break };
+        out.replace_range(start..=start + len, "");
+    }
+    out
+}
+
 /// Отбор на боковой панели поиска.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -256,6 +361,44 @@ impl Modrinth {
             }
         }
         Ok(res)
+    }
+
+    /// Страница проекта. Значок и картинки галереи складываются в кэш как PNG.
+    pub fn page(&self, project: &str, mc: &str, loader: &str, banned: &[String], cache: &Path) -> Result<Page> {
+        if project.is_empty() || !project.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c)) {
+            bail!("неверный идентификатор проекта");
+        }
+        let mut page: Page = self.get(&format!("/project/{project}"), &[])?;
+        page.body = plain_markdown(&page.body);
+        let loader_ok = page.project_type != "mod" || loader.is_empty() || loader == "vanilla" || page.loaders.iter().any(|l| l == loader);
+        page.banned = is_banned(banned, &page.id, &page.slug);
+        page.compatible = !page.banned && loader_ok && page.game_versions.iter().any(|v| v == mc);
+        page.gallery.sort_by_key(|p| (!p.featured, p.ordering));
+        let _ = std::fs::create_dir_all(cache);
+        page.icon_path = page.icon_url.as_deref().and_then(|u| self.cache_picture(u, cache, 1_000_000)).unwrap_or_default();
+        let urls: Vec<String> = page.gallery.iter().take(6).map(|p| p.url.clone()).collect();
+        page.pictures = std::thread::scope(|s| {
+            let tasks: Vec<_> = urls.iter().map(|u| s.spawn(|| self.cache_picture(u, cache, 8_000_000))).collect();
+            tasks.into_iter().filter_map(|t| t.join().ok().flatten()).collect()
+        });
+        Ok(page)
+    }
+
+    /// Картинка с Modrinth в кэш; чужие адреса и слишком большие файлы пропускаются.
+    fn cache_picture(&self, url: &str, dir: &Path, limit: usize) -> Option<String> {
+        if !url.starts_with("https://cdn.modrinth.com/") {
+            return None;
+        }
+        let key: String = Sha512::digest(url.as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect();
+        let path = dir.join(format!("{key}.png"));
+        if !path.exists() {
+            let bytes = self.http.get(url).send().ok()?.error_for_status().ok()?.bytes().ok()?;
+            if bytes.len() > limit {
+                return None;
+            }
+            std::fs::write(&path, to_png(&bytes).ok()?).ok()?;
+        }
+        Some(path.to_string_lossy().into_owned())
     }
 
     /// Скачивает иконки результатов поиска и кладёт в кэш как PNG: Qt без плагина WebP их не показал бы.
@@ -625,6 +768,14 @@ mod tests {
 
     fn sha(b: &[u8]) -> String {
         Sha512::digest(b).iter().map(|x| format!("{x:02x}")).collect()
+    }
+
+    #[test]
+    fn description_loses_pictures_and_html() {
+        let body = "# Title\n![shot](https://x.example/a.png) text<br>[![badge](https://b)](https://l)\n<img src=\"https://t\"><!-- a > b -->end a<b and 1 < 2 [link](https://ok)";
+        let clean = plain_markdown(body);
+        assert!(!clean.contains("x.example") && !clean.contains("<img") && !clean.contains("badge") && !clean.contains("https://t") && !clean.contains("a > b"), "{clean}");
+        assert!(clean.contains("# Title") && clean.contains("1 < 2 [link](https://ok)") && clean.contains("end"), "{clean}");
     }
 
     #[test]

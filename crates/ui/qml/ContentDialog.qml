@@ -8,6 +8,7 @@ Item {
     property var build: null
     property string kind: "mod"
     property string selectedId: ""
+    property string picture: ""
 
     anchors.fill: parent
     visible: opacity > 0
@@ -37,15 +38,23 @@ Item {
         doSearch()
     }
 
+    // ----- страница проекта -----
+    readonly property var page: { try { return Content.page ? JSON.parse(Content.page) : null } catch (e) { return null } }
+    readonly property bool viewing: page !== null || Content.loadingPage
+    function view(id) { pageScroll.contentY = 0; Content.openProject(JSON.stringify(build), id) }
+    function openProject(k, id) { if (k) pickKind(k); opacity = 1; Content.clearPlan(); doSearch(); view(id) }
+    function install(k, id) { selectedId = id; Content.resolve(JSON.stringify(build), k, id) }
+    function count(n) { return n >= 1000000 ? (n / 1000000).toFixed(1) + " " + qsTr("млн") : n >= 1000 ? Math.round(n / 1000) + " " + qsTr("тыс.") : n }
     function parseList(s) { try { return s ? JSON.parse(s) : [] } catch (e) { return [] } }
     function openIt(k) {
         if (k) pickKind(k)
         opacity = 1
         Content.clearPlan()
+        Content.closeProject()
         doSearch()
     }
     function openPlan() { opacity = 1 }
-    function closeIt() { if (!Content.installing) opacity = 0 }
+    function closeIt() { if (!Content.installing) { picture = ""; opacity = 0 } }
     function doSearch() { list.positionViewAtBeginning(); Content.search(JSON.stringify(build), kind, query.text, filter(), 0) }
     function more() { Content.search(JSON.stringify(build), kind, query.text, filter(), hits.length) }
     function sizeText(n) { return n > 1048576 ? (n / 1048576).toFixed(1) + " " + qsTr("МБ") : Math.max(1, Math.round(n / 1024)) + " " + qsTr("КБ") }
@@ -186,7 +195,7 @@ Item {
         // ----- поиск -----
         Column {
             id: searchPane
-            visible: !root.planning && !Content.installing
+            visible: !root.planning && !Content.installing && !root.viewing
             x: root.wide ? 22 + side.width + 14 : 22
             anchors.top: top.bottom
             anchors.topMargin: 12
@@ -306,9 +315,8 @@ Item {
                         id: area
                         anchors.fill: parent
                         hoverEnabled: true
-                        enabled: modelData.compatible && !modelData.installed
-                        cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                        onClicked: { root.selectedId = modelData.project_id; Content.resolve(JSON.stringify(root.build), root.kind, modelData.project_id) }
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.view(modelData.project_id)
                     }
                 }
                 Text {
@@ -319,6 +327,135 @@ Item {
                     font.pixelSize: 13
                 }
             }
+        }
+
+        // ----- страница проекта -----
+        Item {
+            visible: root.viewing && !root.planning && !Content.installing
+            x: 22
+            anchors.top: top.bottom
+            anchors.topMargin: 12
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 18
+            width: parent.width - 44
+
+            AppButton { id: back; height: 30; text: qsTr("Назад к поиску"); onClicked: Content.closeProject() }
+            AppButton {
+                id: site
+                anchors.left: back.right
+                anchors.leftMargin: 8
+                height: 30
+                visible: root.page !== null
+                text: qsTr("Открыть на Modrinth")
+                onClicked: Qt.openUrlExternally("https://modrinth.com/project/" + root.page.id)
+            }
+            AppButton {
+                anchors.right: parent.right
+                height: 30
+                primary: true
+                visible: root.page !== null
+                enabled: root.page !== null && root.page.compatible && !root.page.installed
+                text: root.page === null ? "" : root.page.banned ? qsTr("Запрещено в этой сборке") : root.page.installed ? qsTr("Уже есть") : root.page.compatible ? qsTr("Установить") : qsTr("Не подходит этой сборке")
+                onClicked: root.install(root.page.project_type, root.page.id)
+            }
+            Text {
+                anchors.centerIn: parent
+                visible: Content.loadingPage || Content.error.length > 0
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.WordWrap
+                text: Content.error.length > 0 ? Content.error : qsTr("Загружаем страницу…")
+                color: Ui.muted
+                font.pixelSize: 13
+            }
+            Flickable {
+                id: pageScroll
+                anchors.top: back.bottom
+                anchors.topMargin: 12
+                anchors.bottom: parent.bottom
+                width: parent.width
+                clip: true
+                contentHeight: article.height
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar {
+                    contentItem: Rectangle { implicitWidth: 6; radius: 3; color: Ui.muted; opacity: 0.4 }
+                    background: Item {}
+                }
+                Column {
+                    id: article
+                    width: pageScroll.width - 14
+                    spacing: 14
+                    visible: root.page !== null
+
+                    Row {
+                        spacing: 14
+                        Rectangle {
+                            width: 72
+                            height: 72
+                            radius: 14
+                            color: Ui.sel
+                            clip: true
+                            Image { anchors.fill: parent; source: root.page && root.page.icon_path ? "file:///" + root.page.icon_path : ""; fillMode: Image.PreserveAspectCrop; sourceSize.width: 144; sourceSize.height: 144 }
+                        }
+                        Column {
+                            width: article.width - 86
+                            spacing: 4
+                            Text { width: parent.width; elide: Text.ElideRight; textFormat: Text.PlainText; text: root.page ? root.page.title : ""; color: Ui.text; font.pixelSize: 20; font.bold: true }
+                            Text { width: parent.width; wrapMode: Text.WordWrap; textFormat: Text.PlainText; text: root.page ? root.page.description : ""; color: Ui.muted; font.pixelSize: 13 }
+                            Text {
+                                width: parent.width
+                                wrapMode: Text.WordWrap
+                                textFormat: Text.PlainText
+                                text: root.page ? qsTr("Скачиваний: ") + root.count(root.page.downloads) + "  ·  " + qsTr("подписчиков: ") + root.count(root.page.followers) + "  ·  " + qsTr("обновлён ") + root.page.updated.slice(0, 10) + (root.page.categories.length > 0 ? "  ·  " + root.page.categories.join(", ") : "") : ""
+                                color: Ui.muted
+                                font.pixelSize: 11
+                            }
+                        }
+                    }
+                    ListView {
+                        visible: count > 0
+                        width: article.width
+                        height: visible ? 150 : 0
+                        orientation: ListView.Horizontal
+                        spacing: 8
+                        clip: true
+                        boundsBehavior: Flickable.StopAtBounds
+                        model: root.page ? root.page.pictures : []
+                        delegate: Rectangle {
+                            required property var modelData
+                            width: 260
+                            height: 146
+                            radius: 10
+                            color: Ui.bg
+                            border.color: Ui.line
+                            Image { anchors.fill: parent; anchors.margins: 1; source: "file:///" + modelData; fillMode: Image.PreserveAspectCrop; asynchronous: true; sourceSize.width: 1040 }
+                            // по щелчку картинка открывается во всё окно
+                            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.picture = parent.modelData }
+                        }
+                    }
+                    Text {
+                        width: article.width
+                        wrapMode: Text.Wrap
+                        textFormat: Text.MarkdownText
+                        text: root.page ? root.page.body : ""
+                        color: Ui.text
+                        linkColor: Ui.accent
+                        font.pixelSize: 13
+                        onLinkActivated: function (link) { if (link.indexOf("https://") === 0) Qt.openUrlExternally(link) }
+                        HoverHandler { cursorShape: parent.hoveredLink ? Qt.PointingHandCursor : Qt.ArrowCursor }
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            visible: root.picture.length > 0 && root.viewing
+            anchors.fill: parent
+            radius: 14
+            color: "#e6000000"
+            z: 4
+            Image { anchors.fill: parent; anchors.margins: 24; source: root.picture ? "file:///" + root.picture : ""; fillMode: Image.PreserveAspectFit }
+            MouseArea { anchors.fill: parent; onClicked: root.picture = ""; onWheel: function (w) { w.accepted = true } }
         }
 
         // ----- подтверждение списка -----

@@ -246,5 +246,13 @@
   "Новые": "Newest",
   "Категории": "Categories",
   "Показать ещё": "Show more",
-  "Уже есть": "Already added"
+  "Уже есть": "Already added",
+  "млн": "M",
+  "тыс.": "K",
+  "Назад к поиску": "Back to search",
+  "Открыть на Modrinth": "Open on Modrinth",
+  "Загружаем страницу…": "Loading the page…",
+  "Скачиваний: ": "Downloads: ",
+  "подписчиков: ": "followers: ",
+  "обновлён ": "updated "
 }

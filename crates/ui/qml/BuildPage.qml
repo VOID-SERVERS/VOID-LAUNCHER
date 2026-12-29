@@ -13,6 +13,7 @@ Item {
     property string contentKind: "mod"
     property var openDirs: ({})
     property string startTab: ""
+    property string startProject: ""
     property bool demoContent: false
 
     readonly property string slug: build ? build.slug : ""
@@ -37,7 +38,7 @@ Item {
     function update() { Game.update(JSON.stringify(build)) }
 
     onBuildChanged: request()
-    Component.onCompleted: { request(); if (startTab) tab = startTab; if (demoContent) { tab = "content"; Qt.callLater(function () { contentDialog.openIt() }) } }
+    Component.onCompleted: { request(); if (startTab) tab = startTab; if (demoContent) { tab = "content"; Qt.callLater(function () { contentDialog.openIt(); if (startProject) contentDialog.view(startProject) }) } }
 
     function phaseTitle() {
         switch (phase) {
@@ -388,6 +389,7 @@ Item {
             onKindPicked: function (k) { root.contentKind = k }
             onInstall: function (k) { contentDialog.openIt(k) }
             onShowPlan: contentDialog.openPlan()
+            onViewProject: function (k, id) { contentDialog.openProject(k, id) }
         }
     }
 

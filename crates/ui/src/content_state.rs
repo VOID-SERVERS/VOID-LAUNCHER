@@ -29,6 +29,9 @@ pub mod qobject {
         #[qproperty(QString, items)]
         /// Сколько всего найдено на Modrinth.
         #[qproperty(i32, total)]
+        /// Открытая страница проекта (JSON-объект) или пусто.
+        #[qproperty(QString, page)]
+        #[qproperty(bool, loading_page, cxx_name = "loadingPage")]
         #[qproperty(bool, installing)]
         #[qproperty(f64, progress)]
         #[qproperty(QString, detail)]
@@ -40,6 +43,14 @@ pub mod qobject {
 
         #[qinvokable]
         fn search(self: Pin<&mut Content>, build_json: &QString, kind: &QString, query: &QString, filter_json: &QString, offset: i32);
+
+        #[qinvokable]
+        #[cxx_name = "openProject"]
+        fn open_project(self: Pin<&mut Content>, build_json: &QString, project_id: &QString);
+
+        #[qinvokable]
+        #[cxx_name = "closeProject"]
+        fn close_project(self: Pin<&mut Content>);
 
         #[qinvokable]
         fn resolve(self: Pin<&mut Content>, build_json: &QString, kind: &QString, project_id: &QString);
@@ -86,6 +97,8 @@ pub struct ContentRust {
     resolving: bool,
     items: QString,
     total: i32,
+    page: QString,
+    loading_page: bool,
     installing: bool,
     progress: f64,
     detail: QString,
@@ -107,6 +120,7 @@ fn root_of(b: &Build) -> Option<std::path::PathBuf> {
 
 /// Номер последнего поиска: ответ на прежний отбрасывается.
 static SEARCH: AtomicU64 = AtomicU64::new(0);
+static PAGE: AtomicU64 = AtomicU64::new(0);
 
 fn rules_of(b: &Build) -> vrpg_core::api::Rules {
     modrinth::with_user_areas(b.rules.clone())
@@ -174,6 +188,42 @@ impl qobject::Content {
                 }
             }
         });
+    }
+
+    pub fn open_project(mut self: Pin<&mut Self>, build_json: &QString, project_id: &QString) {
+        let Some(b) = parse_build(build_json) else { return };
+        let pid = project_id.to_string();
+        let seq = PAGE.fetch_add(1, Ordering::SeqCst) + 1;
+        self.as_mut().set_page(q(""));
+        self.as_mut().set_error(q(""));
+        self.as_mut().set_loading_page(true);
+        let qt = self.qt_thread();
+        std::thread::spawn(move || {
+            let r = Modrinth::new().and_then(|m| {
+                let mut page = m.page(&pid, &b.mc_version, &b.loader, &b.rules.banned_mods, &Config::dir()?.join("cache").join("pages"))?;
+                if let Some(root) = root_of(&b) {
+                    page.installed = modrinth::pack_projects(&root).contains(&page.id) || modrinth::list_installed(&root).iter().any(|i| i.project_id == page.id);
+                }
+                Ok(page)
+            });
+            let _ = qt.queue(move |mut o| {
+                if PAGE.load(Ordering::SeqCst) != seq {
+                    return;
+                }
+                o.as_mut().set_loading_page(false);
+                match r {
+                    Ok(page) => o.as_mut().set_page(q(&serde_json::to_string(&page).unwrap_or_default())),
+                    Err(e) => o.as_mut().set_error(q(&format!("{e:#}"))),
+                }
+            });
+        });
+    }
+
+    pub fn close_project(mut self: Pin<&mut Self>) {
+        PAGE.fetch_add(1, Ordering::SeqCst);
+        self.as_mut().set_page(q(""));
+        self.as_mut().set_loading_page(false);
+        self.as_mut().set_error(q(""));
     }
 
     pub fn resolve(mut self: Pin<&mut Self>, build_json: &QString, kind: &QString, project_id: &QString) {
