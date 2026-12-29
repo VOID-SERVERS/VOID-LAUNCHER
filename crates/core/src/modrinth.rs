@@ -596,6 +596,21 @@ impl Modrinth {
         Ok(())
     }
 
+    /// Несколько проектов одним списком: общая зависимость попадает в него один раз, а выбранное самим игроком
+    /// не помечается зависимостью, даже если другой выбранный мод его требует.
+    #[allow(clippy::too_many_arguments)]
+    pub fn resolve_many(&self, items: &[(Kind, String)], mc: &str, loader: &str, installed: &HashSet<String>, banned: &[String]) -> Result<Vec<Planned>> {
+        let mut out = Vec::new();
+        let mut seen = installed.clone();
+        for (kind, project) in items {
+            self.resolve_into(*kind, project, None, mc, loader, &mut seen, banned, false, 0, &mut out)?;
+        }
+        for step in out.iter_mut().filter(|p| items.iter().any(|(_, id)| *id == p.project_id)) {
+            step.dependency = false;
+        }
+        Ok(out)
+    }
+
     /// Названия проектов по идентификаторам.
     pub fn projects(&self, ids: &[String]) -> Result<Vec<Summary>> {
         self.get("/projects", &[("ids", serde_json::to_string(ids)?)])
@@ -931,6 +946,32 @@ mod tests {
         let plan = m.resolve(Kind::Mod, "MAIN", "26.4.1", "neoforge", &HashSet::new(), &[]).unwrap();
         let names: Vec<_> = plan.iter().map(|p| (p.slug.as_str(), p.dependency, p.path.as_str())).collect();
         assert_eq!(names, vec![("lib", true, "mods/user_lib.jar"), ("main", false, "mods/user_main.jar")]);
+        h.join().unwrap();
+    }
+
+    #[test]
+    fn several_picks_share_dependencies() {
+        let version = |id: &str, deps: &str| format!(r#"[{{"id":"v{id}","project_id":"{id}","version_number":"1","version_type":"release",
+          "files":[{{"url":"U","filename":"{id}.jar","primary":true,"size":1,"hashes":{{"sha512":"x"}}}}],"dependencies":[{deps}]}}]"#).into_bytes();
+        let info = |id: &str| format!(r#"{{"title":"{id}","slug":"{id}"}}"#).into_bytes();
+        let needs = r#"{"project_id":"LIB","dependency_type":"required"}"#;
+        let (url, h) = server(
+            vec![
+                ("/project/A/version", version("A", needs)),
+                ("/project/B/version", version("B", needs)),
+                ("/project/LIB/version", version("LIB", "")),
+                ("/project/A ", info("A")),
+                ("/project/B ", info("B")),
+                ("/project/LIB ", info("LIB")),
+            ],
+            6,
+        );
+        let m = Modrinth::with_base(&url).unwrap();
+        let pick = |ids: &[&str]| ids.iter().map(|i| (Kind::Mod, i.to_string())).collect::<Vec<_>>();
+        // LIB выбран сам и нужен обоим: в списке один раз и не как зависимость
+        let plan = m.resolve_many(&pick(&["A", "B", "LIB"]), "26.4.1", "neoforge", &HashSet::new(), &[]).unwrap();
+        let rows: Vec<_> = plan.iter().map(|p| (p.project_id.as_str(), p.dependency)).collect();
+        assert_eq!(rows, vec![("LIB", false), ("A", false), ("B", false)]);
         h.join().unwrap();
     }
 

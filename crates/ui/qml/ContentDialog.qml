@@ -2,7 +2,8 @@ import QtQuick
 import QtQuick.Controls
 import org.voidservers.launcher
 
-// Окно «Установить контент»: моды, ресурспаки, шейдеры. Сначала список с зависимостями, скачивание после подтверждения.
+// Окно «Установить контент»: моды, ресурспаки, шейдеры. Один проект без зависимостей ставится сразу,
+// несколько или с зависимостями — после подтверждения списка.
 Item {
     id: root
     property var build: null
@@ -25,6 +26,18 @@ Item {
     property bool compatibleOnly: true
     property bool locked: false
     property bool hideInstalled: false
+    // отмеченное для установки разом: [{kind, id}]
+    property var selected: []
+    // только что поставленное: в открытом списке помечается без нового поиска, чтобы не терять место
+    property var added: []
+    property bool fromUpdates: false
+    function isSelected(id) { return selected.some(function (s) { return s.id === id }) }
+    function toggleSelected(id) {
+        var next = selected.filter(function (s) { return s.id !== id })
+        if (next.length === selected.length) next.push({ kind: kind, id: id })
+        selected = next
+    }
+    onBuildChanged: { selected = []; added = [] }
     readonly property bool wide: card.width >= 620
     readonly property var categories: {
         "mod": [["optimization", qsTr("Оптимизация")], ["utility", qsTr("Утилиты")], ["decoration", qsTr("Декор")], ["adventure", qsTr("Приключения")], ["equipment", qsTr("Снаряжение")], ["food", qsTr("Еда")], ["game-mechanics", qsTr("Механики")], ["magic", qsTr("Магия")], ["management", qsTr("Управление")], ["mobs", qsTr("Мобы")], ["social", qsTr("Общение")], ["storage", qsTr("Хранение")], ["technology", qsTr("Техника")], ["transportation", qsTr("Транспорт")], ["worldgen", qsTr("Генерация мира")], ["library", qsTr("Библиотеки")]],
@@ -44,7 +57,7 @@ Item {
     readonly property var page: { try { return Content.page ? JSON.parse(Content.page) : null } catch (e) { return null } }
     readonly property bool viewing: page !== null || Content.loadingPage
     function view(id) { pageScroll.contentY = 0; Content.openProject(JSON.stringify(build), id) }
-    function openProject(k, id) { if (k) pickKind(k); opacity = 1; Content.clearPlan(); doSearch(); view(id) }
+    function openProject(k, id) { if (k) pickKind(k); fromUpdates = false; selected = []; added = []; opacity = 1; Content.clearPlan(); doSearch(); view(id) }
     function install(k, id, version) { selectedId = id; Content.resolve(JSON.stringify(build), k, id, version) }
     property int versionIndex: 0
     readonly property var choice: page && page.choices && page.choices.length > 0 ? page.choices[Math.min(versionIndex, page.choices.length - 1)] : null
@@ -71,12 +84,15 @@ Item {
         if (k) pickKind(k)
         // запрещённый сборкой тип заменяется первым разрешённым
         if (!allows(kind)) pickKind(["mod", "resourcepack", "shader"].find(allows) || kind)
+        fromUpdates = false
+        selected = []
+        added = []
         opacity = 1
         Content.clearPlan()
         Content.closeProject()
         doSearch()
     }
-    function openPlan() { opacity = 1 }
+    function openPlan() { fromUpdates = true; opacity = 1 }
     function allows(k) {
         var r = build && build.rules ? build.rules : {}
         return !(k === "mod" ? r.noUserMods : k === "resourcepack" ? r.noUserResourcepacks : r.noUserShaders)
@@ -268,10 +284,18 @@ Item {
                 wrapMode: Text.WordWrap
             }
 
+            Row {
+                id: bulk
+                visible: root.selected.length > 0
+                spacing: 10
+                Text { anchors.verticalCenter: parent.verticalCenter; text: qsTr("Выбрано: %1").arg(root.selected.length); color: Ui.text; font.pixelSize: 13 }
+                AppButton { height: 32; primary: true; enabled: !root.locked && !Content.resolving; text: qsTr("Установить выбранные"); onClicked: Content.resolveMany(JSON.stringify(root.build), JSON.stringify(root.selected)) }
+                AppButton { height: 32; text: qsTr("Снять выбор"); onClicked: root.selected = [] }
+            }
             ListView {
                 id: list
                 width: parent.width
-                height: card.height - (root.wide ? 124 : 164)
+                height: card.height - (root.wide ? 124 : 164) - (bulk.visible ? 42 : 0)
                 clip: true
                 spacing: 6
                 model: root.hits
@@ -325,6 +349,8 @@ Item {
                             sourceSize.height: 92
                         }
                     }
+                    readonly property bool have: modelData.installed || root.added.indexOf(modelData.project_id) >= 0
+                    readonly property bool selectable: modelData.compatible && !modelData.banned && !have && !root.locked
                     Column {
                         anchors.left: ico.right
                         anchors.leftMargin: 12
@@ -338,9 +364,9 @@ Item {
                     Text {
                         id: status
                         anchors.right: parent.right
-                        anchors.rightMargin: 12
+                        anchors.rightMargin: parent.selectable ? 50 : 12
                         anchors.verticalCenter: parent.verticalCenter
-                        text: modelData.banned ? qsTr("Запрещено в этой сборке") : modelData.installed ? qsTr("Уже есть") : (modelData.compatible ? "" : qsTr("Не подходит этой сборке"))
+                        text: modelData.banned ? qsTr("Запрещено в этой сборке") : parent.have ? qsTr("Уже есть") : (modelData.compatible ? "" : qsTr("Не подходит этой сборке"))
                         color: modelData.banned ? "#ef5b6b" : Ui.muted
                         font.pixelSize: 11
                     }
@@ -350,6 +376,22 @@ Item {
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: root.view(modelData.project_id)
+                    }
+                    // поверх щелчка по строке: отметка для установки нескольких сразу
+                    Rectangle {
+                        readonly property bool on: root.isSelected(modelData.project_id)
+                        visible: parent.selectable
+                        anchors.right: parent.right
+                        anchors.rightMargin: 12
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 28
+                        height: 28
+                        radius: 8
+                        color: on ? Ui.accent : "transparent"
+                        border.color: on || tick.containsMouse ? Ui.accent : Ui.line
+                        Behavior on color { ColorAnimation { duration: 120 } }
+                        Text { anchors.centerIn: parent; text: parent.on ? "✓" : "+"; color: parent.on ? Ui.bg : Ui.muted; font.pixelSize: 15; font.bold: true }
+                        MouseArea { id: tick; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.toggleSelected(modelData.project_id) }
                     }
                 }
                 Text {
@@ -515,11 +557,20 @@ Item {
             width: parent.width - 44
             spacing: 12
             Text { text: Content.resolving ? qsTr("Собираем список…") : qsTr("Будет установлено:"); color: Ui.text; font.pixelSize: 14; font.bold: true }
-            Repeater {
+            ListView {
+                width: parent.width
+                height: Math.min(contentHeight, card.height - 190)
+                spacing: 8
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar {
+                    contentItem: Rectangle { implicitWidth: 6; radius: 3; color: Ui.muted; opacity: 0.4 }
+                    background: Item {}
+                }
                 model: root.steps
                 delegate: Rectangle {
                     required property var modelData
-                    width: parent.width
+                    width: ListView.view.width - 12
                     height: 46
                     radius: 10
                     color: Ui.bg
@@ -573,11 +624,17 @@ Item {
         }
     }
 
-    // После успешной установки список закрывается и обновляется
+    // Обновления после установки закрывают окно. Из поиска окно остаётся открытым: можно ставить дальше
     Connections {
         target: Content
         function onInstallingChanged() {
-            if (!Content.installing && Content.error.length === 0 && root.opacity > 0) root.opacity = 0
+            if (Content.installing || Content.error.length > 0 || root.opacity === 0) return
+            if (root.fromUpdates) { root.opacity = 0; return }
+            // план очищается следом за этим сигналом, пока в нём видно, что поставлено
+            var done = root.steps.map(function (s) { return s.project_id })
+            root.added = root.added.concat(done)
+            root.selected = root.selected.filter(function (s) { return done.indexOf(s.id) < 0 })
+            if (root.page !== null) Content.openProject(JSON.stringify(root.build), root.page.id)
         }
     }
 }

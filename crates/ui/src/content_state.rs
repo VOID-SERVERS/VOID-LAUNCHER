@@ -56,6 +56,11 @@ pub mod qobject {
         #[qinvokable]
         fn resolve(self: Pin<&mut Content>, build_json: &QString, kind: &QString, project_id: &QString, version_id: &QString);
 
+        /// Список для нескольких выбранных сразу: `items_json` — массив `{kind, id}`.
+        #[qinvokable]
+        #[cxx_name = "resolveMany"]
+        fn resolve_many(self: Pin<&mut Content>, build_json: &QString, items_json: &QString);
+
         #[qinvokable]
         #[cxx_name = "installPlan"]
         fn install_plan(self: Pin<&mut Content>, build_json: &QString);
@@ -170,6 +175,31 @@ fn publish_installed(qt: &Qt, b: &Build) {
     let _ = qt.queue(move |mut o| o.as_mut().set_items(q(&json)));
 }
 
+/// В том числе зависимости: ресурспак может тянуть за собой мод.
+fn allowed(b: &Build, plan: Vec<Planned>) -> anyhow::Result<Vec<Planned>> {
+    if let Some(p) = plan.iter().find(|p| !b.rules.allows_own(p.kind.project_type())) {
+        anyhow::bail!("«{}»: в этой сборке свой контент этого типа запрещён", p.title);
+    }
+    Ok(plan)
+}
+
+/// Подтверждать нечего, когда ставится один проект без зависимостей: он скачивается сразу.
+fn publish_plan(qt: &Qt, build_json: String, r: anyhow::Result<Vec<Planned>>) {
+    let _ = qt.queue(move |mut o| {
+        o.as_mut().set_resolving(false);
+        match r {
+            Ok(plan) => {
+                let single = plan.len() == 1 && !plan[0].dependency;
+                o.as_mut().set_plan(q(&serde_json::to_string(&plan).unwrap_or_default()));
+                if single {
+                    o.install_plan(&q(&build_json));
+                }
+            }
+            Err(e) => o.as_mut().set_error(q(&format!("{e:#}"))),
+        }
+    });
+}
+
 impl qobject::Content {
     pub fn search(mut self: Pin<&mut Self>, build_json: &QString, kind: &QString, query: &QString, filter_json: &QString, offset: i32) {
         let (Some(b), Some(kind)) = (parse_build(build_json), Kind::parse(&kind.to_string())) else { return };
@@ -267,6 +297,7 @@ impl qobject::Content {
         self.as_mut().set_error(q(""));
         self.as_mut().set_plan(q(""));
         self.as_mut().set_notice(q(""));
+        let build = build_json.to_string();
         let qt = self.qt_thread();
         std::thread::spawn(move || {
             let r = Modrinth::new().map(|m| m.blocking(&b.rules)).and_then(|m| {
@@ -277,19 +308,35 @@ impl qobject::Content {
                 // другую версию уже установленного поставить можно
                 have.remove(&pid);
                 let plan = m.resolve_version(kind, &pid, Some(version.as_str()).filter(|v| !v.is_empty()), &b.mc_version, &b.loader, &have, &b.rules.banned_mods)?;
-                // в том числе зависимости: ресурспак может тянуть за собой мод
-                if let Some(p) = plan.iter().find(|p| !b.rules.allows_own(p.kind.project_type())) {
-                    anyhow::bail!("«{}»: в этой сборке свой контент этого типа запрещён", p.title);
-                }
-                Ok(plan)
+                allowed(&b, plan)
             });
-            let _ = qt.queue(move |mut o| {
-                o.as_mut().set_resolving(false);
-                match r {
-                    Ok(plan) => o.as_mut().set_plan(q(&serde_json::to_string(&plan).unwrap_or_default())),
-                    Err(e) => o.as_mut().set_error(q(&format!("{e:#}"))),
+            publish_plan(&qt, build, r);
+        });
+    }
+
+    pub fn resolve_many(mut self: Pin<&mut Self>, build_json: &QString, items_json: &QString) {
+        let Some(b) = parse_build(build_json) else { return };
+        let picks: Vec<serde_json::Value> = serde_json::from_str(&items_json.to_string()).unwrap_or_default();
+        let items: Vec<(Kind, String)> = picks.iter().filter_map(|p| Some((Kind::parse(p["kind"].as_str()?)?, p["id"].as_str()?.to_string()))).collect();
+        if items.is_empty() {
+            return;
+        }
+        self.as_mut().set_resolving(true);
+        self.as_mut().set_error(q(""));
+        self.as_mut().set_plan(q(""));
+        self.as_mut().set_notice(q(""));
+        let build = build_json.to_string();
+        let qt = self.qt_thread();
+        std::thread::spawn(move || {
+            let r = Modrinth::new().map(|m| m.blocking(&b.rules)).and_then(|m| {
+                let have = have_of(&b, &m);
+                let locked = root_of(&b).map(|r| content::locked_projects(&r, &rules_of(&b))).unwrap_or_default();
+                if items.iter().any(|(_, id)| locked.contains(id)) {
+                    anyhow::bail!("этот мод закреплён сборкой");
                 }
+                allowed(&b, m.resolve_many(&items, &b.mc_version, &b.loader, &have, &b.rules.banned_mods)?)
             });
+            publish_plan(&qt, build, r);
         });
     }
 
