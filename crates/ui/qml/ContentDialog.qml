@@ -69,12 +69,18 @@ Item {
     function parseList(s) { try { return s ? JSON.parse(s) : [] } catch (e) { return [] } }
     function openIt(k) {
         if (k) pickKind(k)
+        // запрещённый сборкой тип заменяется первым разрешённым
+        if (!allows(kind)) pickKind(["mod", "resourcepack", "shader"].find(allows) || kind)
         opacity = 1
         Content.clearPlan()
         Content.closeProject()
         doSearch()
     }
     function openPlan() { opacity = 1 }
+    function allows(k) {
+        var r = build && build.rules ? build.rules : {}
+        return !(k === "mod" ? r.noUserMods : k === "resourcepack" ? r.noUserResourcepacks : r.noUserShaders)
+    }
     function closeIt() { if (!Content.installing) { picture = ""; opacity = 0 } }
     function doSearch() { list.positionViewAtBeginning(); Content.search(JSON.stringify(build), kind, query.text, filter(), 0) }
     function more() { Content.search(JSON.stringify(build), kind, query.text, filter(), hits.length) }
@@ -173,6 +179,7 @@ Item {
                     model: [{ k: "mod", n: qsTr("Моды") }, { k: "resourcepack", n: qsTr("Ресурспаки") }, { k: "shader", n: qsTr("Шейдеры") }]
                     delegate: Choice {
                         required property var modelData
+                        visible: root.allows(modelData.k)
                         label: modelData.n
                         on: root.kind === modelData.k
                         onPicked: { root.pickKind(modelData.k); root.doSearch() }

@@ -33,6 +33,11 @@ Item {
     function choices(list) {
         return list.map(function (v) { return { label: v.version + (v.date ? "  ·  " + v.date.slice(0, 10) : ""), path: v.path } })
     }
+    function allows(k) {
+        var r = build && build.rules ? build.rules : {}
+        return !(k === "mod" ? r.noUserMods : k === "resourcepack" ? r.noUserResourcepacks : r.noUserShaders)
+    }
+    readonly property bool anyAllowed: allows("mod") || allows("resourcepack") || allows("shader")
     function count(k) { return items.filter(function (i) { return i.kind === k }).length }
 
     Component.onCompleted: { items = parse(Content.items); Content.reload(JSON.stringify(build)) }
@@ -46,6 +51,8 @@ Item {
             delegate: Rectangle {
                 required property var modelData
                 readonly property bool on: root.kind === modelData.k
+                // запрещённый тип без файлов сборки показывать незачем
+                visible: root.allows(modelData.k) || root.count(modelData.k) > 0
                 width: label.implicitWidth + 28
                 height: 30
                 radius: 15
@@ -63,8 +70,9 @@ Item {
         anchors.top: kinds.bottom
         anchors.topMargin: 12
         spacing: 12
-        AppButton { text: qsTr("Установить контент"); primary: true; enabled: !root.locked; onClicked: root.install(root.kind) }
+        AppButton { visible: root.anyAllowed; text: qsTr("Установить контент"); primary: true; enabled: !root.locked; onClicked: root.install(root.kind) }
         AppButton {
+            visible: root.anyAllowed
             text: qsTr("Проверить обновления")
             enabled: !root.locked && !Content.resolving && root.hasOwn
             onClicked: { root.checking = true; Content.checkUpdates(JSON.stringify(root.build)) }

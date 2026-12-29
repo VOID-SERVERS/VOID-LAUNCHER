@@ -146,6 +146,9 @@ fn describe(page: &mut modrinth::Page, b: &Build, m: &Modrinth) -> anyhow::Resul
     let rules = rules_of(b);
     page.installed = ids::have_projects(&root).contains(&page.id);
     page.locked = content::locked_projects(&root, &rules).contains(&page.id);
+    if !rules.allows_own(&page.project_type) {
+        (page.banned, page.compatible) = (true, false);
+    }
     let kind = Kind::parse(&page.project_type).unwrap_or(Kind::Mod);
     let known = ids::known(&root);
     let rows = content::list(&root, &rules);
@@ -273,7 +276,12 @@ impl qobject::Content {
                 }
                 // другую версию уже установленного поставить можно
                 have.remove(&pid);
-                m.resolve_version(kind, &pid, Some(version.as_str()).filter(|v| !v.is_empty()), &b.mc_version, &b.loader, &have, &b.rules.banned_mods)
+                let plan = m.resolve_version(kind, &pid, Some(version.as_str()).filter(|v| !v.is_empty()), &b.mc_version, &b.loader, &have, &b.rules.banned_mods)?;
+                // в том числе зависимости: ресурспак может тянуть за собой мод
+                if let Some(p) = plan.iter().find(|p| !b.rules.allows_own(p.kind.project_type())) {
+                    anyhow::bail!("«{}»: в этой сборке свой контент этого типа запрещён", p.title);
+                }
+                Ok(plan)
             });
             let _ = qt.queue(move |mut o| {
                 o.as_mut().set_resolving(false);
@@ -363,7 +371,8 @@ impl qobject::Content {
         self.as_mut().set_plan(q(""));
         let qt = self.qt_thread();
         std::thread::spawn(move || {
-            let have = root_of(&b).map(|r| modrinth::list_installed(&r)).unwrap_or_default();
+            let mut have = root_of(&b).map(|r| modrinth::list_installed(&r)).unwrap_or_default();
+            have.retain(|i| b.rules.allows_own(i.kind.project_type()));
             let r = Modrinth::new().and_then(|m| m.updates(&have, &b.mc_version, &b.loader, &b.rules.banned_mods));
             let _ = qt.queue(move |mut o| {
                 o.as_mut().set_resolving(false);

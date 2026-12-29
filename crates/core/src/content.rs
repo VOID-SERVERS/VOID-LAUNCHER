@@ -229,6 +229,9 @@ fn rename_one(root: &Path, rules: &Rules, path: &str, enabled: bool) -> Result<(
     let full = root.join(sync::safe_rel(path)?);
     let off_path = disabled_path(&full);
     let from_pack = read_manifest(root).is_some_and(|m| m.files.iter().any(|f| f.path == path));
+    if enabled && !from_pack && !kind_of(path).is_some_and(|k| rules.allows_own(k)) {
+        bail!("в этой сборке свой контент этого типа запрещён");
+    }
     let allowed = if from_pack { sync::keeps_edits(rules, path) } else { sync::is_editable(rules, path) };
     if !allowed {
         bail!("сборка не разрешает менять этот файл");
@@ -285,6 +288,50 @@ pub fn apply_off(root: &Path, m: &Manifest, rules: &Rules) -> Result<()> {
     }
     off.0.retain(|path, _| now.contains(path.as_str()));
     write_off(root, &off)
+}
+
+/// Выключает (не удаляет) своё там, где сборка это запретила. Паки-папки игра читает под любым именем,
+/// поэтому они переносятся в `.vrpg/parked` и возвращаются, когда запрет снят.
+pub fn disable_forbidden(root: &Path, m: &Manifest, rules: &Rules) -> Result<Vec<String>> {
+    let pack: HashSet<&str> = m.files.iter().map(|f| f.path.as_str()).collect();
+    let pack_folders: HashSet<String> = m.files.iter().filter_map(|f| Some(f.path.splitn(3, '/').collect::<Vec<_>>()).filter(|p| p.len() == 3).map(|p| format!("{}/{}", p[0], p[1]))).collect();
+    let mut off = Vec::new();
+    for (dir, kind) in KINDS {
+        let dir = dir.trim_end_matches('/');
+        let parked = root.join(".vrpg").join("parked").join(dir);
+        if rules.allows_own(kind) {
+            for e in std::fs::read_dir(&parked).into_iter().flatten().flatten() {
+                let back = root.join(dir).join(e.file_name());
+                if !back.exists() {
+                    std::fs::create_dir_all(root.join(dir))?;
+                    std::fs::rename(e.path(), back).context("не удалось вернуть папку")?;
+                }
+            }
+            continue;
+        }
+        for e in std::fs::read_dir(root.join(dir)).into_iter().flatten().flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let path = format!("{dir}/{name}");
+            if e.path().is_dir() {
+                if kind != "mod" && !pack_folders.contains(&path) {
+                    std::fs::create_dir_all(&parked)?;
+                    let to = parked.join(&name);
+                    if to.exists() {
+                        std::fs::remove_dir_all(&to).context("не удалось заменить папку")?;
+                    }
+                    std::fs::rename(e.path(), to).context("не удалось убрать папку")?;
+                    off.push(name);
+                }
+            } else if kind_of(&path).is_some() && !pack.contains(path.as_str()) {
+                let to = disabled_path(&e.path());
+                let _ = std::fs::remove_file(&to);
+                std::fs::rename(e.path(), to).context("не удалось выключить свой файл")?;
+                off.push(name);
+            }
+        }
+    }
+    off.sort();
+    Ok(off)
 }
 
 /// Забывает выбор игрока по файлу (при возврате к версии сборки).
@@ -471,6 +518,33 @@ mod tests {
         assert!(set_enabled(&root, &strict, "mods/user_fast-2.jar", true).is_err());
         assert!(set_enabled(&root, &strict, "mods/fast-4.jar", false).is_err());
         assert!(list(&root, &strict).iter().all(|r| r.versions.is_empty()));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+
+    #[test]
+    fn forbidden_own_content_is_switched_off_not_deleted() {
+        let root = tmp("forbid");
+        let open = crate::modrinth::with_user_areas(Rules::default());
+        let v1 = Pack(vec![("mods/core.jar", jar("core", "1"))]);
+        game::update(&root, &v1, &open, &mut |_| {}).unwrap();
+        std::fs::create_dir_all(root.join("resourcepacks/folder")).unwrap();
+        std::fs::write(root.join("resourcepacks/folder/pack.mcmeta"), b"{}").unwrap();
+        std::fs::write(root.join("resourcepacks/own.zip"), b"z").unwrap();
+        std::fs::write(root.join("mods/user_x.jar"), jar("x", "1")).unwrap();
+
+        let strict = Rules { no_user_mods: true, no_user_resourcepacks: true, ..open.clone() };
+        game::update(&root, &v1, &strict, &mut |_| {}).unwrap();
+        assert!(root.join("mods/core.jar").is_file());
+        assert!(!root.join("mods/user_x.jar").exists() && root.join("mods/user_x.jar.disabled").is_file());
+        assert!(!root.join("resourcepacks/own.zip").exists() && root.join("resourcepacks/own.zip.disabled").is_file());
+        assert!(!root.join("resourcepacks/folder").exists());
+        assert!(set_enabled(&root, &strict, "mods/user_x.jar", true).is_err());
+
+        game::update(&root, &v1, &open, &mut |_| {}).unwrap();
+        assert!(root.join("resourcepacks/folder/pack.mcmeta").is_file());
+        set_enabled(&root, &open, "mods/user_x.jar", true).unwrap();
+        assert!(root.join("mods/user_x.jar").is_file());
         let _ = std::fs::remove_dir_all(root);
     }
 

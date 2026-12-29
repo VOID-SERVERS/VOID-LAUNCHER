@@ -269,8 +269,8 @@ fn run_play(qt: &Qt, b: &Build, stop: &AtomicBool, action: Action) -> anyhow::Re
     }
     if !report.disabled.is_empty() {
         let names = report.disabled.join(", ");
-        append_log(qt, vec![format!("[лаунчер] выключены ваши моды, такие уже есть в сборке: {names}")]);
-        let _ = qt.queue(move |mut o| o.as_mut().set_message(q(&format!("Выключены ваши копии модов из сборки: {names}"))));
+        append_log(qt, vec![format!("[лаунчер] выключены ваши файлы (дубли модов сборки или запрещённый ею свой контент): {names}")]);
+        let _ = qt.queue(move |mut o| o.as_mut().set_message(q(&format!("Выключены ваши файлы, в этой сборке они не используются: {names}"))));
     }
     if !report.conflicts.is_empty() {
         append_log(qt, vec![format!("[лаунчер] эти настройки поменяли и вы, и сборка, оставлены ваши (версии сборки в .vrpg/conflicts): {}", report.conflicts.join(", "))]);

@@ -47,6 +47,25 @@ pub struct Rules {
     /// Каталоги сверх манифеста, где удаляются лишние файлы (отмечаются в панели).
     #[serde(default)]
     pub managed: Vec<String>,
+    /// Запреты на свой контент игрока по типам.
+    #[serde(default, rename = "noUserMods")]
+    pub no_user_mods: bool,
+    #[serde(default, rename = "noUserResourcepacks")]
+    pub no_user_resourcepacks: bool,
+    #[serde(default, rename = "noUserShaders")]
+    pub no_user_shaders: bool,
+}
+
+impl Rules {
+    /// Можно ли игроку добавлять своё этого типа (`mod`, `resourcepack`, `shader`).
+    pub fn allows_own(&self, kind: &str) -> bool {
+        !match kind {
+            "mod" => self.no_user_mods,
+            "resourcepack" => self.no_user_resourcepacks,
+            "shader" => self.no_user_shaders,
+            _ => false,
+        }
+    }
 }
 
 /// Сборка, доступная игроку.
