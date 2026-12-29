@@ -76,6 +76,10 @@ pub fn update(root: &Path, src: &dyn Source, rules: &Rules, progress: &mut dyn F
         bail!("файлы сборки не совпали с эталоном после обновления");
     }
     write_state(root, &InstallState { revision: m.revision.clone() })?;
+    // прежний манифест — в историю до замены: у ставивших старым лаунчером её может не быть
+    if let Some(old) = crate::files::read_manifest(root) {
+        crate::content::remember_pack(root, &old)?;
+    }
     crate::files::save_manifest(root, &m)?;
     crate::content::remember_pack(root, &m)?;
     let dropped = crate::content::drop_removed(root, &m)?;

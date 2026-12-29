@@ -36,6 +36,8 @@ fn main() {
         "assets/icons/lock.svg",
         "assets/icons/trash.svg",
         "assets/icons/copy.svg",
+        "assets/icons/back.svg",
+        "assets/icons/external.svg",
     ])
     // Стиль Basic: единственный, где можно полностью менять вид элементов.
     .qrc_resources(QResources::new().resource(QResource::new().prefix("/").file("qtquickcontrols2.conf")));

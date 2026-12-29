@@ -342,11 +342,28 @@ pub fn drop_removed(root: &Path, m: &Manifest) -> Result<usize> {
     keep.extend(list_installed(root).into_iter().map(|i| i.path));
     let gone: Vec<String> = history.iter().filter(|p| p.starts_with("mods/") && !p.starts_with("mods/user_") && !keep.contains(*p)).cloned().collect();
     let mut removed = 0;
+    // mod id тех, что были включены: их новая версия не должна остаться выключенной
+    let mut active = HashSet::new();
     for path in &gone {
         let full = root.join(sync::safe_rel(path)?);
         removed += usize::from(full.is_file() || disabled_path(&full).is_file());
+        if let Some(info) = full.is_file().then(|| mod_info(&full)).flatten() {
+            active.extend(info.ids);
+        }
         delete_both(&full)?;
         history.remove(path);
+    }
+    let mut off = read_off(root);
+    let back: Vec<String> = off.0.iter().filter(|(path, ids)| !gone.contains(path) && ids.iter().any(|id| active.contains(id))).map(|(path, _)| path.clone()).collect();
+    for path in &back {
+        let full = root.join(sync::safe_rel(path)?);
+        if disabled_path(&full).is_file() && !full.is_file() {
+            std::fs::rename(disabled_path(&full), &full).context("не удалось включить мод")?;
+        }
+        off.0.remove(path);
+    }
+    if !back.is_empty() {
+        write_off(root, &off)?;
     }
     if !gone.is_empty() {
         std::fs::write(root.join(HISTORY_FILE), serde_json::to_string(&history)?)?;
@@ -733,6 +750,22 @@ mod tests {
         assert!(remove(&root, "mods/core.jar").is_err());
         remove(&root, "mods/on.jar").unwrap();
         assert!(!root.join("mods/on.jar").exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn removed_mods_are_found_without_history_and_leave_a_version_enabled() {
+        let root = tmp("dropped-history");
+        let rules = crate::modrinth::with_user_areas(Rules { editable: vec!["mods/**".into()], ..Default::default() });
+        let v1 = Pack(vec![("mods/gone.jar", jar("gone", "1")), ("mods/bad-1.jar", jar("bad", "1")), ("mods/bad-2.jar", jar("bad", "2"))]);
+        game::update(&root, &v1, &rules, &mut |_| {}).unwrap();
+        set_enabled(&root, &rules, "mods/bad-2.jar", false).unwrap();
+        assert_eq!(state(&root, &["bad-1.jar", "bad-2.jar"]), [true, false]);
+        std::fs::remove_file(root.join(HISTORY_FILE)).unwrap();
+
+        let v2 = Pack(vec![("mods/bad-2.jar", jar("bad", "2"))]);
+        game::update(&root, &v2, &rules, &mut |_| {}).unwrap();
+        assert_eq!(state(&root, &["gone.jar", "bad-1.jar", "bad-2.jar"]), [false, false, true]);
         let _ = std::fs::remove_dir_all(root);
     }
 

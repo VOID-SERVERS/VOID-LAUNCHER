@@ -414,7 +414,7 @@ Item {
             anchors.bottomMargin: 18
             width: parent.width - 44
 
-            AppButton { id: back; height: 30; text: qsTr("Назад к поиску"); onClicked: Content.closeProject() }
+            AppButton { id: back; height: 30; icon: "back"; text: qsTr("Назад к поиску"); onClicked: Content.closeProject() }
             AppButton {
                 id: site
                 anchors.left: back.right
@@ -422,6 +422,7 @@ Item {
                 height: 30
                 visible: root.page !== null
                 text: qsTr("Открыть на Modrinth")
+                icon: "external"
                 onClicked: Qt.openUrlExternally("https://modrinth.com/project/" + root.page.id)
             }
             AppButton {
