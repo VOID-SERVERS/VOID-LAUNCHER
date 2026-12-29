@@ -293,6 +293,10 @@ pub struct Version {
     pub version_type: String,
     #[serde(default)]
     pub date_published: String,
+    #[serde(default)]
+    pub game_versions: Vec<String>,
+    #[serde(default)]
+    pub loaders: Vec<String>,
     pub files: Vec<VFile>,
     #[serde(default)]
     pub dependencies: Vec<Dep>,
@@ -302,6 +306,14 @@ pub struct Version {
 struct Project {
     title: String,
     slug: String,
+}
+
+/// Краткие сведения о проекте.
+#[derive(Debug, Deserialize)]
+pub struct Summary {
+    pub id: String,
+    pub slug: String,
+    pub title: String,
 }
 
 /// Один шаг установки: что скачать и куда положить.
@@ -573,6 +585,11 @@ impl Modrinth {
         Ok(())
     }
 
+    /// Названия проектов по идентификаторам.
+    pub fn projects(&self, ids: &[String]) -> Result<Vec<Summary>> {
+        self.get("/projects", &[("ids", serde_json::to_string(ids)?)])
+    }
+
     /// Добавляет версию мода в список внешних файлов сборки (`.vrpg/external.json`): качает один раз, сверяет
     /// sha512 с Modrinth и записывает sha256. Прежняя версия того же проекта заменяется.
     pub fn pin_external(&self, pack: &Path, version_id: &str) -> Result<crate::sync::External> {
@@ -662,7 +679,7 @@ pub fn to_png(bytes: &[u8]) -> Result<Vec<u8>> {
     Ok(out.into_inner())
 }
 
-fn is_banned(banned: &[String], id: &str, slug: &str) -> bool {
+pub(crate) fn is_banned(banned: &[String], id: &str, slug: &str) -> bool {
     banned.iter().any(|b| b.eq_ignore_ascii_case(id) || b.eq_ignore_ascii_case(slug))
 }
 
@@ -714,7 +731,7 @@ fn save_list(root: &Path, list: &[Installed]) -> Result<()> {
     Ok(())
 }
 
-fn record(root: &Path, item: Installed) -> Result<()> {
+pub(crate) fn record(root: &Path, item: Installed) -> Result<()> {
     let mut list = list_installed(root);
     list.retain(|i| i.path != item.path);
     list.push(item);

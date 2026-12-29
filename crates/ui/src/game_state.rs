@@ -259,6 +259,13 @@ fn run_play(qt: &Qt, b: &Build, stop: &AtomicBool, action: Action) -> anyhow::Re
 
     set_phase(qt, "checking", -1.0, String::new());
     game::restore_user_mods(&root)?; // на случай, если прошлый запуск в безопасном режиме оборвался
+    // своё из Modrinth берётся на учёт раньше, чем очистка сочтёт его лишним; без сети пропускается
+    if let Ok(m) = vrpg_core::modrinth::Modrinth::new() {
+        match vrpg_core::content::adopt(&root, &m, &rules, &b.mc_version, &b.loader, &b.rules.banned_mods) {
+            Ok(taken) if !taken.is_empty() => append_log(qt, vec![format!("[лаунчер] ваши файлы с Modrinth взяты на учёт: {}", taken.join(", "))]),
+            _ => {}
+        }
+    }
     let (manifest, report) = game::update_cancellable(&root, &src, &rules, &mut |p| on_progress(qt, p), stop)?;
     if action == Action::Verify && report.restored + report.downloaded + report.removed == 0 {
         let _ = qt.queue(|mut o| o.as_mut().set_message(q("Все файлы в порядке")));

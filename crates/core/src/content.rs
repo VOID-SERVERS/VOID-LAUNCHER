@@ -7,13 +7,15 @@
 use crate::api::Rules;
 use crate::files::read_manifest;
 use crate::ids;
-use crate::modrinth::{disabled_path, list_installed, mod_info};
+use crate::modrinth::{Installed, Kind, Modrinth, disabled_path, is_banned, list_installed, mod_info, record};
 use crate::sync::{self, Manifest};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
+/// Все пути, что когда-либо приходили со сборкой: оставшийся от прежней версии файл — не «положенный игроком».
+const HISTORY_FILE: &str = ".vrpg/pack-history.json";
 const OFF_FILE: &str = ".vrpg/off.json";
 /// Какая из нескольких версий выбрана (чтобы выключение и включение её не меняли).
 const CHOSEN_FILE: &str = ".vrpg/chosen.json";
@@ -334,6 +336,88 @@ pub fn disable_forbidden(root: &Path, m: &Manifest, rules: &Rules) -> Result<Vec
     Ok(off)
 }
 
+fn read_history(root: &Path) -> HashSet<String> {
+    std::fs::read_to_string(root.join(HISTORY_FILE)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+pub fn remember_pack(root: &Path, m: &Manifest) -> Result<()> {
+    let mut all = read_history(root);
+    all.extend(m.files.iter().map(|f| f.path.clone()).filter(|p| kind_of(p).is_some()));
+    let file = root.join(HISTORY_FILE);
+    std::fs::create_dir_all(file.parent().unwrap())?;
+    std::fs::write(file, serde_json::to_string(&all)?)?;
+    Ok(())
+}
+
+/// Берёт на учёт то, что игрок сам положил в папки и что есть на Modrinth: название, версия, удаление и
+/// обновления — как у поставленного из лаунчера. Мод получает имя `user_…`, иначе запуск счёл бы его лишним;
+/// не подходящий сборке кладётся выключенным. Неизвестное Modrinth не трогается.
+pub fn adopt(root: &Path, m: &Modrinth, rules: &Rules, mc: &str, loader: &str, banned: &[String]) -> Result<Vec<String>> {
+    // до первой установки сборки не отличить своё от её файлов
+    let Some(manifest) = read_manifest(root) else { return Ok(Vec::new()) };
+    ids::identify(root, m)?;
+    let mut ours = read_history(root);
+    ours.extend(manifest.files.into_iter().map(|f| f.path));
+    ours.extend(list_installed(root).into_iter().map(|i| i.path));
+    let found: Vec<(String, ids::Known)> = ids::known(root)
+        .into_iter()
+        .filter(|(path, _)| !ours.contains(path) && kind_of(path).is_some_and(|k| rules.allows_own(k)))
+        .collect();
+    if found.is_empty() {
+        return Ok(Vec::new());
+    }
+    // подходит ли версия сборке, известно только из ответа по файлу
+    let mut hashes = Vec::new();
+    let mut files = Vec::new();
+    for (path, known) in found {
+        let full = root.join(sync::safe_rel(&path)?);
+        let enabled = full.is_file();
+        let mut h = sha2::Sha512::default();
+        std::io::copy(&mut std::fs::File::open(if enabled { full.clone() } else { disabled_path(&full) })?, &mut h)?;
+        let hash: String = sha2::Digest::finalize(h).iter().map(|b| format!("{b:02x}")).collect();
+        hashes.push(hash.clone());
+        files.push((path, known, enabled, hash));
+    }
+    let versions = m.version_files(&hashes)?;
+    let mut ids_list: Vec<String> = files.iter().map(|f| f.1.project_id.clone()).collect();
+    ids_list.sort();
+    ids_list.dedup();
+    let projects = m.projects(&ids_list)?;
+    let mut taken = Vec::new();
+    for (path, known, enabled, hash) in files {
+        let (Some(v), Some(p)) = (versions.get(&hash), projects.iter().find(|p| p.id == known.project_id)) else { continue };
+        let Some(kind) = kind_of(&path).and_then(Kind::parse) else { continue };
+        if is_banned(banned, &p.id, &p.slug) {
+            continue;
+        }
+        let name = path.rsplit('/').next().unwrap_or_default().to_string();
+        let fits = v.game_versions.iter().any(|g| g == mc) && (kind != Kind::Mod || loader.is_empty() || loader == "vanilla" || v.loaders.iter().any(|l| l == loader));
+        let target = if kind == Kind::Mod && !name.starts_with("user_") { format!("mods/user_{name}") } else { path.clone() };
+        let enabled = enabled && (kind != Kind::Mod || fits);
+        let from = root.join(sync::safe_rel(&path)?);
+        let from = if from.is_file() { from } else { disabled_path(&from) };
+        let to = root.join(sync::safe_rel(&target)?);
+        let to = if enabled { to } else { disabled_path(&to) };
+        if from != to {
+            if to.exists() {
+                continue;
+            }
+            std::fs::rename(&from, &to).context("не удалось взять файл на учёт")?;
+        }
+        record(root, Installed { project_id: p.id.clone(), slug: p.slug.clone(), title: p.title.clone(), version: known.version.clone(), kind, path: target.clone(), date: known.date.clone(), disabled: false })?;
+        // положенная вручную версия становится действующей; дубль закреплённого мода выключит запуск
+        if enabled {
+            let _ = set_enabled(root, rules, &target, true);
+        }
+        taken.push(p.title.clone());
+    }
+    if !taken.is_empty() {
+        ids::identify(root, m)?;
+    }
+    taken.sort();
+    Ok(taken)
+}
+
 /// Забывает выбор игрока по файлу (при возврате к версии сборки).
 pub fn forget(root: &Path, path: &str) -> Result<()> {
     if let Ok(rel) = sync::safe_rel(path) {
@@ -431,19 +515,22 @@ mod tests {
             .into_iter()
             .map(|(data, project, version, date)| {
                 let hash: String = sha2::Sha512::digest(&data).iter().map(|b| format!("{b:02x}")).collect();
-                (hash, serde_json::json!({ "id": format!("{project}-{version}"), "project_id": project, "version_number": version, "date_published": date, "files": [] }))
+                (hash, serde_json::json!({ "id": format!("{project}-{version}"), "project_id": project, "version_number": version, "date_published": date, "files": [], "game_versions": [date], "loaders": ["neoforge"] }))
             })
             .collect();
+        let projects: Vec<serde_json::Value> = body.values().map(|v| serde_json::json!({ "id": v["project_id"], "slug": v["project_id"], "title": format!("Title {}", v["project_id"].as_str().unwrap()) })).collect();
         let body = serde_json::to_vec(&body).unwrap();
+        let projects = serde_json::to_vec(&projects).unwrap();
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         std::thread::spawn(move || {
             for mut s in listener.incoming().flatten() {
                 let mut buf = [0u8; 16384];
                 let _ = std::io::Read::read(&mut s, &mut buf);
+                let body = if buf.starts_with(b"GET /projects") { &projects } else { &body };
                 let head = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
                 let _ = s.write_all(head.as_bytes());
-                let _ = s.write_all(&body);
+                let _ = s.write_all(body);
             }
         });
         url
@@ -545,6 +632,31 @@ mod tests {
         assert!(root.join("resourcepacks/folder/pack.mcmeta").is_file());
         set_enabled(&root, &open, "mods/user_x.jar", true).unwrap();
         assert!(root.join("mods/user_x.jar").is_file());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+
+    #[test]
+    fn a_hand_dropped_file_from_modrinth_is_adopted() {
+        let root = tmp("adopt");
+        let rules = crate::modrinth::with_user_areas(Rules::default());
+        let v1 = Pack(vec![("mods/core.jar", jar("core", "1"))]);
+        game::update(&root, &v1, &rules, &mut |_| {}).unwrap();
+        std::fs::write(root.join("mods/dropped.jar"), jar("map", "1")).unwrap();
+        std::fs::write(root.join("mods/old.jar"), jar("old", "1")).unwrap();
+        std::fs::write(root.join("mods/unknown.jar"), jar("mystery", "1")).unwrap();
+        // «дата» здесь играет роль версии Minecraft, под которую собран файл
+        let url = hashes_server(vec![(jar("map", "1"), "MAP", "1", "26.4.1"), (jar("old", "1"), "OLD", "1", "1.20")]);
+        let m = crate::modrinth::Modrinth::with_base(&url).unwrap();
+        let taken = adopt(&root, &m, &rules, "26.4.1", "neoforge", &[]).unwrap();
+        assert_eq!(taken, ["Title MAP", "Title OLD"]);
+        game::update(&root, &v1, &rules, &mut |_| {}).unwrap();
+        assert!(root.join("mods/user_dropped.jar").is_file(), "подхваченный мод переживает запуск");
+        assert!(root.join("mods/user_old.jar.disabled").is_file(), "не та версия игры — выключен");
+        assert!(!root.join("mods/unknown.jar").exists(), "неизвестное очищается, как и раньше");
+        assert!(list(&root, &rules).iter().any(|r| r.title == "Title MAP" && r.removable));
+        // файл сборки своим не считается, даже когда из неё убран
+        assert!(read_history(&root).contains("mods/core.jar"));
         let _ = std::fs::remove_dir_all(root);
     }
 

@@ -347,7 +347,8 @@ impl qobject::Content {
             publish_installed(&qt, &b);
             // потом узнаём новые файлы на Modrinth и показываем их версии
             if let (Some(root), Ok(m)) = (root_of(&b), Modrinth::new()) {
-                if ids::identify(&root, &m).is_ok() {
+                // в том числе положенное игроком в папку вручную
+                if content::adopt(&root, &m, &rules_of(&b), &b.mc_version, &b.loader, &b.rules.banned_mods).is_ok() && ids::identify(&root, &m).is_ok() {
                     publish_installed(&qt, &b);
                 }
             }

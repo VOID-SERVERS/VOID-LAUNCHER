@@ -77,6 +77,7 @@ pub fn update(root: &Path, src: &dyn Source, rules: &Rules, progress: &mut dyn F
     }
     write_state(root, &InstallState { revision: m.revision.clone() })?;
     crate::files::save_manifest(root, &m)?;
+    crate::content::remember_pack(root, &m)?;
     crate::content::apply_off(root, &m, rules)?;
     let mut disabled = crate::modrinth::disable_duplicates(root, &m)?;
     disabled.extend(crate::content::disable_forbidden(root, &m, rules)?);
