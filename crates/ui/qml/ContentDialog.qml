@@ -51,7 +51,7 @@ Item {
     function sizeText(n) { return n > 1048576 ? (n / 1048576).toFixed(1) + " " + qsTr("МБ") : Math.max(1, Math.round(n / 1024)) + " " + qsTr("КБ") }
 
     Rectangle { anchors.fill: parent; color: "#000000"; opacity: 0.55 * root.opacity }
-    MouseArea { anchors.fill: parent; onClicked: root.closeIt() }
+    MouseArea { anchors.fill: parent; onClicked: root.closeIt(); onWheel: function (w) { w.accepted = true } }
 
     Rectangle {
         id: card

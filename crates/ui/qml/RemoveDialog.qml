@@ -14,7 +14,7 @@ Item {
     function closeIt() { opacity = 0 }
 
     Rectangle { anchors.fill: parent; color: "#000000"; opacity: 0.55 }
-    MouseArea { anchors.fill: parent; hoverEnabled: true; onClicked: root.closeIt() }
+    MouseArea { anchors.fill: parent; hoverEnabled: true; onClicked: root.closeIt(); onWheel: function (w) { w.accepted = true } }
     Rectangle {
         anchors.centerIn: parent
         width: Math.min(520, parent.width - 48)

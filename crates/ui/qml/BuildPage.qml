@@ -664,7 +664,7 @@ Item {
         function closeIt() { opacity = 0 }
 
         Rectangle { anchors.fill: parent; color: "#000000"; opacity: 0.5 * installDialog.opacity }
-        MouseArea { anchors.fill: parent; onClicked: installDialog.closeIt() }
+        MouseArea { anchors.fill: parent; onClicked: installDialog.closeIt(); onWheel: function (w) { w.accepted = true } }
         Rectangle {
             anchors.centerIn: parent
             width: Math.min(520, parent.width - 60)
