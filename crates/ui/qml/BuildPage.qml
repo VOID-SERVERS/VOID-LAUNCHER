@@ -393,7 +393,7 @@ Item {
         }
     }
 
-    ContentDialog { id: contentDialog; build: root.build; z: 5 }
+    ContentDialog { id: contentDialog; build: root.build; locked: root.phase === "running" || root.busy; z: 5 }
     ReportDialog { id: reportDialog; z: 6 }
     RemoveDialog { id: removeDialog; build: root.build; z: 6 }
     // ---------- Файлы ----------

@@ -23,6 +23,7 @@ Item {
     property string sort: ""
     property bool clientOnly: true
     property bool compatibleOnly: true
+    property bool locked: false
     property bool hideInstalled: false
     readonly property bool wide: card.width >= 620
     readonly property var categories: {
@@ -52,12 +53,14 @@ Item {
         // открывается на включённой версии, а если мода нет — на той, что поставит кнопка без выбора
         var at = page.choices.findIndex(function (v) { return v.active })
         if (at < 0) at = page.choices.findIndex(function (v) { return v.channel === "release" })
-        versionIndex = Math.max(0, at)
+        var pick = Math.max(0, at)
+        versionIndex = pick
+        Qt.callLater(function () { versionBox.currentIndex = pick })
     }
     function act() {
         if (choice.path.length > 0) {
             Content.setFileEnabled(JSON.stringify(build), choice.path, true)
-            Content.openProject(JSON.stringify(build), page.id)
+            if (Content.error.length === 0) Content.openProject(JSON.stringify(build), page.id)
         } else {
             install(page.project_type, page.id, choice.id)
         }
@@ -378,7 +381,7 @@ Item {
                 primary: true
                 visible: root.page !== null
                 id: actionButton
-                enabled: root.choice !== null && root.page.compatible && !root.page.locked && !root.choice.active
+                enabled: !root.locked && root.choice !== null && root.page.compatible && !root.page.locked && !root.choice.active
                 text: root.page === null ? "" : root.page.banned ? qsTr("Запрещено в этой сборке") : root.page.locked ? qsTr("Закреплено сборкой")
                     : !root.page.compatible || root.choice === null ? qsTr("Не подходит этой сборке")
                     : root.choice.active ? qsTr("Уже есть") : root.choice.path.length > 0 ? qsTr("Включить эту версию") : qsTr("Установить")
@@ -393,7 +396,7 @@ Item {
                 model: root.page === null ? [] : root.page.choices.map(function (v) {
                     return { label: v.version + (v.channel === "release" ? "" : " (" + v.channel + ")") + "  ·  " + v.date.slice(0, 10) + (v.path.length > 0 ? "  ✓" : "") }
                 })
-                currentIndex: root.versionIndex
+                id: versionBox
                 onActivated: function (index) { root.versionIndex = index }
             }
             Text {
@@ -532,7 +535,7 @@ Item {
                 AppButton {
                     text: qsTr("Установить")
                     primary: true
-                    enabled: !Content.resolving && root.steps.length > 0
+                    enabled: !root.locked && !Content.resolving && root.steps.length > 0
                     onClicked: Content.installPlan(JSON.stringify(root.build))
                 }
             }

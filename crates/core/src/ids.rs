@@ -71,6 +71,8 @@ pub fn known(root: &Path) -> HashMap<String, Known> {
 
 /// Досчитывает суммы новых файлов и спрашивает о них Modrinth.
 pub fn identify(root: &Path, m: &Modrinth) -> Result<()> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let old = read(root);
     let mut cache = Cache { files: BTreeMap::new(), versions: old.versions };
     for dir in ["mods", "resourcepacks", "shaderpacks"] {

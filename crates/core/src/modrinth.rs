@@ -642,7 +642,7 @@ impl Modrinth {
             let _ = std::fs::remove_file(disabled_path(&full));
             // обновление: прежние файлы проекта убираем
             if p.replace {
-                for old in list_installed(root).into_iter().filter(|i| i.project_id == p.project_id && i.path != p.path) {
+                for old in list_installed(root).into_iter().filter(|i| i.project_id == p.project_id && i.path != p.path && !i.disabled) {
                     uninstall_file(root, &old.path)?;
                 }
             }
@@ -935,6 +935,28 @@ mod tests {
         assert_eq!(list_installed(&root).len(), 1);
         uninstall(&root, "P").unwrap();
         assert!(!root.join("mods/user_p.jar").exists() && list_installed(&root).is_empty());
+        h.join().unwrap();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn an_update_keeps_parked_versions() {
+        let root = tmp("parked");
+        std::fs::create_dir_all(root.join("mods")).unwrap();
+        std::fs::write(root.join("mods/user_old.jar"), b"1").unwrap();
+        std::fs::write(root.join("mods/user_parked.jar.disabled"), b"0").unwrap();
+        for path in ["mods/user_old.jar", "mods/user_parked.jar"] {
+            record(&root, Installed { project_id: "P".into(), slug: "p".into(), title: "P".into(), version: path.into(), kind: Kind::Mod, path: path.into(), date: String::new(), disabled: false }).unwrap();
+        }
+        let data = b"new".to_vec();
+        let (url, h) = server(vec![("/f/new.jar", data.clone())], 1);
+        let step = Planned {
+            project_id: "P".into(), slug: "p".into(), title: "P".into(), version_id: "v".into(), version: "2".into(),
+            kind: Kind::Mod, path: "mods/user_new.jar".into(), url: format!("{url}/f/new.jar"), size: 3, sha512: sha(&data), dependency: false, date: String::new(), replace: true,
+        };
+        Modrinth::with_base(&url).unwrap().install(&root, &[step], &mut |_, _, _| {}).unwrap();
+        assert!(!root.join("mods/user_old.jar").exists() && root.join("mods/user_parked.jar.disabled").is_file());
+        assert_eq!(list_installed(&root).len(), 2);
         h.join().unwrap();
         let _ = std::fs::remove_dir_all(root);
     }
