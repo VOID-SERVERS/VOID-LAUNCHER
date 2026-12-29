@@ -3,7 +3,7 @@ Unicode true
 !include "MUI2.nsh"
 
 !ifndef VERSION
-  !define VERSION "0.1.12"
+  !define VERSION "0.1.13"
 !endif
 !ifndef OUTFILE
   !define OUTFILE "VoidLauncher-setup.exe"
