@@ -617,9 +617,26 @@ impl qobject::Game {
     pub fn open_dir(&self, slug: &QString) {
         if let Ok(p) = Config::load().and_then(|c| c.build_dir(&slug.to_string())) {
             let _ = std::fs::create_dir_all(&p);
-            let _ = webbrowser::open(&p.to_string_lossy());
+            let _ = open_in_file_manager(&p);
         }
     }
+}
+
+/// Открыть каталог в файловом менеджере. `webbrowser` здесь не годится: каталог он тоже отдаёт браузеру.
+fn open_in_file_manager(dir: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // проводник понимает только обратные косые, а путь с запятой — только в кавычках
+        let path = dir.to_string_lossy().replace('/', "\\");
+        std::process::Command::new("explorer.exe").raw_arg(format!("\"{path}\"")).spawn()?;
+    }
+    #[cfg(not(windows))]
+    {
+        let program = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+        std::process::Command::new(program).arg(dir).spawn()?;
+    }
+    Ok(())
 }
 
 fn merge_json(old: &str, key: &str, value: &str) -> String {
