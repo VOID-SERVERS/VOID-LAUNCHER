@@ -85,7 +85,7 @@ ApplicationWindow {
         if (argValue("startlink")) Launcher.startLink()
         if (argValue("fakedata")) {
             Launcher.buildsJson = JSON.stringify([
-                { slug: "void-vrpg", title: "Void VRPG", subtitle: "Void VanillaRPG", mcVersion: "26.4.1", loader: "neoforge", java: 25, main: true,
+                { slug: "void-vrpg", title: "Void VRPG", subtitle: "Void VanillaRPG", mcVersion: "26.4.1", loader: "neoforge", java: 25, main: true, rules: { editable: ["mods/fast*"] },
                   description: { ru: "Ванильная RPG с общим миром, профессиями и сезонами.", en: "Vanilla RPG with a shared world, professions and seasons." } },
                 { slug: "creative", title: "Творческий", subtitle: "Void Creative", mcVersion: "26.4.1", loader: "neoforge", java: 25, main: false, description: { ru: "Строительство без ограничений." } }
             ])
@@ -322,6 +322,7 @@ ApplicationWindow {
                         lang: win.lang
                         tab: win.argValue("tab") || "overview"
                         demoContent: win.argValue("opencontent") !== ""
+                        startTab: win.argValue("tab")
                         build: {
                             var slug = win.page.substring(6)
                             for (var i = 0; i < win.buildList.length; i++)

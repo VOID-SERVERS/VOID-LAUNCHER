@@ -2,9 +2,11 @@
 //! Порядок как в Prism: сначала собрать список с зависимостями и показать, скачивать только после подтверждения.
 
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicU64, Ordering};
 use vrpg_core::api::Build;
 use vrpg_core::config::Config;
-use vrpg_core::modrinth::{self, Kind, Modrinth, Planned};
+use vrpg_core::content;
+use vrpg_core::modrinth::{self, Filter, Kind, Modrinth, Planned};
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -23,8 +25,10 @@ pub mod qobject {
         /// План установки (JSON-массив): выбранный проект и зависимости.
         #[qproperty(QString, plan)]
         #[qproperty(bool, resolving)]
-        /// Установленный контент выбранной сборки (JSON-массив).
-        #[qproperty(QString, installed)]
+        /// Всё содержимое сборки и своё (JSON-массив).
+        #[qproperty(QString, items)]
+        /// Сколько всего найдено на Modrinth.
+        #[qproperty(i32, total)]
         #[qproperty(bool, installing)]
         #[qproperty(f64, progress)]
         #[qproperty(QString, detail)]
@@ -35,7 +39,7 @@ pub mod qobject {
         type Content = super::ContentRust;
 
         #[qinvokable]
-        fn search(self: Pin<&mut Content>, build_json: &QString, kind: &QString, query: &QString, offset: i32);
+        fn search(self: Pin<&mut Content>, build_json: &QString, kind: &QString, query: &QString, filter_json: &QString, offset: i32);
 
         #[qinvokable]
         fn resolve(self: Pin<&mut Content>, build_json: &QString, kind: &QString, project_id: &QString);
@@ -51,10 +55,10 @@ pub mod qobject {
         #[qinvokable]
         fn reload(self: Pin<&mut Content>, build_json: &QString);
 
-        /// Включить или выключить установленный проект.
+        /// Включить или выключить файл (в том числе из сборки, если она разрешает).
         #[qinvokable]
-        #[cxx_name = "setEnabled"]
-        fn set_enabled(self: Pin<&mut Content>, build_json: &QString, project_id: &QString, enabled: bool);
+        #[cxx_name = "setFileEnabled"]
+        fn set_file_enabled(self: Pin<&mut Content>, build_json: &QString, path: &QString, enabled: bool);
 
         /// Найти обновления установленного; найденное попадает в `plan` на подтверждение.
         #[qinvokable]
@@ -80,7 +84,8 @@ pub struct ContentRust {
     searching: bool,
     plan: QString,
     resolving: bool,
-    installed: QString,
+    items: QString,
+    total: i32,
     installing: bool,
     progress: f64,
     detail: QString,
@@ -100,32 +105,74 @@ fn root_of(b: &Build) -> Option<std::path::PathBuf> {
     Config::load().ok()?.build_dir(&b.slug).ok()
 }
 
+/// Номер последнего поиска: ответ на прежний отбрасывается.
+static SEARCH: AtomicU64 = AtomicU64::new(0);
+
+fn rules_of(b: &Build) -> vrpg_core::api::Rules {
+    modrinth::with_user_areas(b.rules.clone())
+}
+
 fn publish_installed(qt: &Qt, b: &Build) {
-    let list = root_of(b).map(|r| modrinth::list_installed(&r)).unwrap_or_default();
+    let list = root_of(b).map(|r| content::list(&r, &rules_of(b))).unwrap_or_default();
     let json = serde_json::to_string(&list).unwrap_or_else(|_| "[]".into());
-    let _ = qt.queue(move |mut o| o.as_mut().set_installed(q(&json)));
+    let _ = qt.queue(move |mut o| o.as_mut().set_items(q(&json)));
 }
 
 impl qobject::Content {
-    pub fn search(mut self: Pin<&mut Self>, build_json: &QString, kind: &QString, query: &QString, offset: i32) {
+    pub fn search(mut self: Pin<&mut Self>, build_json: &QString, kind: &QString, query: &QString, filter_json: &QString, offset: i32) {
         let (Some(b), Some(kind)) = (parse_build(build_json), Kind::parse(&kind.to_string())) else { return };
         let query = query.to_string();
+        let filter: Filter = serde_json::from_str(&filter_json.to_string()).unwrap_or_default();
+        let offset = offset.max(0) as u32;
+        let seq = SEARCH.fetch_add(1, Ordering::SeqCst) + 1;
         self.as_mut().set_searching(true);
         self.as_mut().set_error(q(""));
+        // при новом отборе прежний список не должен выдавать себя за ответ
+        let previous = if offset > 0 { self.as_ref().results().to_string() } else { String::new() };
+        if offset == 0 {
+            self.as_mut().set_results(q("[]"));
+            self.as_mut().set_total(0);
+        }
         let qt = self.qt_thread();
         std::thread::spawn(move || {
+            let publish = |hits: &[modrinth::Hit], total: u64, done: bool| {
+                let mut all: Vec<modrinth::Hit> = serde_json::from_str(&previous).unwrap_or_default();
+                all.extend_from_slice(hits);
+                let json = serde_json::to_string(&all).unwrap_or_else(|_| "[]".into());
+                let _ = qt.queue(move |mut o| {
+                    if SEARCH.load(Ordering::SeqCst) != seq {
+                        return;
+                    }
+                    o.as_mut().set_total(total.min(i32::MAX as u64) as i32);
+                    o.as_mut().set_results(q(&json));
+                    if done {
+                        o.as_mut().set_searching(false);
+                    }
+                });
+            };
             let r = Modrinth::new().and_then(|m| {
-                let mut hits = m.search(kind, &query, &b.mc_version, &b.loader, &b.rules.banned_mods, offset.max(0) as u32)?;
-                m.cache_icons(&mut hits, &Config::dir()?.join("cache").join("icons"));
-                Ok(hits)
-            });
-            let _ = qt.queue(move |mut o| {
-                o.as_mut().set_searching(false);
-                match r {
-                    Ok(hits) => o.as_mut().set_results(q(&serde_json::to_string(&hits).unwrap_or_else(|_| "[]".into()))),
-                    Err(e) => o.as_mut().set_error(q(&format!("{e:#}"))),
+                let mut found = m.search(kind, &query, &b.mc_version, &b.loader, &b.rules.banned_mods, offset, &filter)?;
+                if let Some(root) = root_of(&b) {
+                    let mut have = modrinth::pack_projects(&root);
+                    have.extend(modrinth::list_installed(&root).into_iter().map(|i| i.project_id));
+                    found.hits.iter_mut().for_each(|h| h.installed = have.contains(&h.project_id));
                 }
+                // список показывается сразу, значки догружаются следом
+                publish(&found.hits, found.total, false);
+                m.cache_icons(&mut found.hits, &Config::dir()?.join("cache").join("icons"));
+                Ok(found)
             });
+            match r {
+                Ok(found) => publish(&found.hits, found.total, true),
+                Err(e) => {
+                    let _ = qt.queue(move |mut o| {
+                        if SEARCH.load(Ordering::SeqCst) == seq {
+                            o.as_mut().set_searching(false);
+                            o.as_mut().set_error(q(&format!("{e:#}")));
+                        }
+                    });
+                }
+            }
         });
     }
 
@@ -138,7 +185,13 @@ impl qobject::Content {
         self.as_mut().set_notice(q(""));
         let qt = self.qt_thread();
         std::thread::spawn(move || {
-            let have: HashSet<String> = root_of(&b).map(|r| modrinth::list_installed(&r)).unwrap_or_default().into_iter().map(|i| i.project_id).collect();
+            let have: HashSet<String> = root_of(&b)
+                .map(|r| {
+                    let mut have = modrinth::pack_projects(&r);
+                    have.extend(modrinth::list_installed(&r).into_iter().map(|i| i.project_id));
+                    have
+                })
+                .unwrap_or_default();
             let r = Modrinth::new().and_then(|m| m.resolve(kind, &pid, &b.mc_version, &b.loader, &have, &b.rules.banned_mods));
             let _ = qt.queue(move |mut o| {
                 o.as_mut().set_resolving(false);
@@ -191,15 +244,16 @@ impl qobject::Content {
     }
 
     pub fn reload(self: Pin<&mut Self>, build_json: &QString) {
-        if let Some(b) = parse_build(build_json) {
-            publish_installed(&self.qt_thread(), &b);
-        }
+        let Some(b) = parse_build(build_json) else { return };
+        let qt = self.qt_thread();
+        // чтение описаний из десятков jar не должно держать окно
+        std::thread::spawn(move || publish_installed(&qt, &b));
     }
 
-    pub fn set_enabled(mut self: Pin<&mut Self>, build_json: &QString, project_id: &QString, enabled: bool) {
+    pub fn set_file_enabled(mut self: Pin<&mut Self>, build_json: &QString, path: &QString, enabled: bool) {
         let Some(b) = parse_build(build_json) else { return };
         if let Some(root) = root_of(&b) {
-            if let Err(e) = modrinth::set_enabled(&root, &project_id.to_string(), enabled) {
+            if let Err(e) = content::set_enabled(&root, &rules_of(&b), &path.to_string(), enabled) {
                 self.as_mut().set_error(q(&format!("{e:#}")));
             }
         }

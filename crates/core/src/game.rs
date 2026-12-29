@@ -77,6 +77,7 @@ pub fn update(root: &Path, src: &dyn Source, rules: &Rules, progress: &mut dyn F
     }
     write_state(root, &InstallState { revision: m.revision.clone() })?;
     crate::files::save_manifest(root, &m)?;
+    crate::content::apply_off(root, &m, rules)?;
     let disabled = crate::modrinth::disable_duplicates(root, &m)?;
     let report = SyncReport { restored: plan.restored, downloaded: plan.download.len(), removed: plan.delete.len(), disabled, conflicts: merges.conflicts, skipped: merges.skipped };
     Ok((m, report))

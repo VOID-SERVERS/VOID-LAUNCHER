@@ -9,6 +9,10 @@ Item {
     property var build: null
     property string lang: "ru"
     property string tab: "overview"
+    // подвкладка «Контента» и раскрытые папки «Файлов» переживают переключение вкладок
+    property string contentKind: "mod"
+    property var openDirs: ({})
+    property string startTab: ""
     property bool demoContent: false
 
     readonly property string slug: build ? build.slug : ""
@@ -33,7 +37,7 @@ Item {
     function update() { Game.update(JSON.stringify(build)) }
 
     onBuildChanged: request()
-    Component.onCompleted: { request(); if (demoContent) { tab = "content"; Qt.callLater(function () { contentDialog.openIt() }) } }
+    Component.onCompleted: { request(); if (startTab) tab = startTab; if (demoContent) { tab = "content"; Qt.callLater(function () { contentDialog.openIt() }) } }
 
     function phaseTitle() {
         switch (phase) {
@@ -379,8 +383,10 @@ Item {
         id: contentTab
         ContentTab {
             build: root.build
-            locked: root.phase === "running"
-            onInstall: contentDialog.openIt()
+            locked: root.phase === "running" || root.busy
+            kind: root.contentKind
+            onKindPicked: function (k) { root.contentKind = k }
+            onInstall: function (k) { contentDialog.openIt(k) }
             onShowPlan: contentDialog.openPlan()
         }
     }
@@ -394,8 +400,49 @@ Item {
         Item {
             id: ft
             property var rows: []
-            function load() { rows = JSON.parse(Game.files(JSON.stringify(root.build))) }
+            function load() {
+                // jar модов и сами паки живут на вкладке «Контент»
+                rows = JSON.parse(Game.files(JSON.stringify(root.build))).filter(function (f) {
+                    return !/^(mods\/[^\/]+\.jar|(resourcepacks|shaderpacks)\/[^\/]+\.zip)(\.disabled)?$/i.test(f.path)
+                })
+            }
+            // дерево разворачивается в плоский список видимых строк
+            readonly property var tree: {
+                var top = { dirs: {}, files: [] }
+                rows.forEach(function (f) {
+                    var parts = f.path.split("/")
+                    var at = top
+                    for (var i = 0; i < parts.length - 1; i++) {
+                        if (!at.dirs.hasOwnProperty(parts[i])) at.dirs[parts[i]] = { dirs: {}, files: [] }
+                        at = at.dirs[parts[i]]
+                    }
+                    at.files.push({ name: parts[parts.length - 1], file: f })
+                })
+                function total(d) { return Object.keys(d.dirs).reduce(function (n, k) { return n + total(d.dirs[k]) }, d.files.length) }
+                var out = []
+                var open = root.openDirs
+                function walk(d, prefix, depth) {
+                    Object.keys(d.dirs).sort().forEach(function (name) {
+                        var path = prefix + name
+                        out.push({ dir: true, name: name, path: path, depth: depth, open: open[path] === true, count: total(d.dirs[name]) })
+                        if (open[path] === true) walk(d.dirs[name], path + "/", depth + 1)
+                    })
+                    d.files.forEach(function (f) { out.push({ dir: false, name: f.name, path: f.file.path, depth: depth, locked: f.file.locked, own: f.file.own }) })
+                }
+                walk(top, "", 0)
+                return out
+            }
+            function flip(path) {
+                var at = list.contentY - list.originY
+                var next = Object.assign({}, root.openDirs)
+                next[path] = !next[path]
+                root.openDirs = next
+                list.forceLayout()
+                list.contentY = list.originY + Math.max(0, Math.min(at, list.contentHeight - list.height))
+            }
             Component.onCompleted: load()
+            readonly property var build: root.build
+            onBuildChanged: load()
             Connections { target: Game; function onPhaseChanged() { if (Game.phase === "idle" || Game.phase === "error") ft.load() } }
 
             Column {
@@ -419,6 +466,7 @@ Item {
                 }
             }
             ListView {
+                id: list
                 anchors.top: ftop.bottom
                 anchors.topMargin: 10
                 anchors.bottom: parent.bottom
@@ -429,48 +477,82 @@ Item {
                     contentItem: Rectangle { implicitWidth: 6; radius: 3; color: Ui.muted; opacity: 0.4 }
                     background: Item {}
                 }
-                model: ft.rows
-                delegate: Item {
+                model: ft.tree
+                delegate: Rectangle {
+                    id: line
                     required property var modelData
-                    required property int index
-                    readonly property bool first: index === 0 || ft.rows[index - 1].category !== modelData.category
-                    width: ListView.view.width
-                    height: first ? 54 : 30
-                    Text {
-                        visible: parent.first
-                        y: 6
-                        text: modelData.category || qsTr("Прочее")
-                        color: Ui.text
-                        font.pixelSize: 13
-                        font.bold: true
+                    readonly property int indent: 8 + modelData.depth * 18
+                    width: ListView.view.width - 12
+                    height: 30
+                    radius: 6
+                    color: over.containsMouse ? Ui.panel : "transparent"
+                    MouseArea {
+                        id: over
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: line.modelData.dir ? Qt.PointingHandCursor : Qt.ArrowCursor
+                        onClicked: if (line.modelData.dir) ft.flip(line.modelData.path)
                     }
-                    Item {
-                        anchors.bottom: parent.bottom
-                        width: parent.width
-                        height: 30
-                        Text {
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: parent.width - 230
-                            elide: Text.ElideMiddle
-                            text: (modelData.locked ? "🔒  " : "     ") + modelData.path
-                            color: modelData.locked ? Ui.muted : Ui.text
-                            font.pixelSize: 12
-                        }
-                        Text {
-                            anchors.right: parent.right
-                            anchors.rightMargin: 14
-                            anchors.verticalCenter: parent.verticalCenter
-                            visible: !modelData.locked
-                            text: modelData.own ? qsTr("свой файл") : qsTr("Сбросить к версии сборки")
-                            color: modelData.own ? Ui.muted : Ui.text
-                            font.pixelSize: 11
-                            font.underline: !modelData.own
-                            MouseArea {
-                                anchors.fill: parent
-                                enabled: !modelData.own && !root.busy
-                                cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                                onClicked: Game.resetFile(JSON.stringify(root.build), modelData.path)
-                            }
+                    // направляющие уровней
+                    Repeater {
+                        model: line.modelData.depth
+                        delegate: Rectangle { required property int index; x: 15 + index * 18; width: 1; height: line.height; color: Ui.line }
+                    }
+                    Icon {
+                        visible: line.modelData.dir
+                        x: line.indent
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 14
+                        height: 14
+                        source: "qrc:/qt/qml/org/voidservers/launcher/assets/icons/chevron.svg"
+                        tint: Ui.muted
+                        rotation: line.modelData.open ? 270 : 180
+                        Behavior on rotation { NumberAnimation { duration: 140 } }
+                    }
+                    Text {
+                        x: line.indent + 22
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: parent.width - x - 200
+                        elide: Text.ElideMiddle
+                        textFormat: Text.PlainText
+                        text: line.modelData.name
+                        color: line.modelData.locked ? Ui.muted : Ui.text
+                        font.pixelSize: line.modelData.dir ? 13 : 12
+                        font.bold: line.modelData.dir
+                    }
+                    Text {
+                        visible: line.modelData.dir
+                        anchors.right: parent.right
+                        anchors.rightMargin: 14
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: line.modelData.dir ? line.modelData.count : ""
+                        color: Ui.muted
+                        font.pixelSize: 11
+                    }
+                    Icon {
+                        visible: line.modelData.locked === true
+                        anchors.right: parent.right
+                        anchors.rightMargin: 14
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 14
+                        height: 14
+                        source: "qrc:/qt/qml/org/voidservers/launcher/assets/icons/lock.svg"
+                        tint: Ui.muted
+                    }
+                    Text {
+                        visible: !line.modelData.dir && !line.modelData.locked
+                        anchors.right: parent.right
+                        anchors.rightMargin: 14
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: line.modelData.own ? qsTr("свой файл") : qsTr("Сбросить к версии сборки")
+                        color: line.modelData.own ? Ui.muted : Ui.text
+                        font.pixelSize: 11
+                        font.underline: !line.modelData.own
+                        MouseArea {
+                            anchors.fill: parent
+                            enabled: !line.modelData.own && !root.busy
+                            cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                            onClicked: Game.resetFile(JSON.stringify(root.build), line.modelData.path)
                         }
                     }
                 }

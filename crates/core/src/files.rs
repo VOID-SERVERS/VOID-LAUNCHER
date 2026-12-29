@@ -67,7 +67,8 @@ pub fn reset(root: &Path, src: &dyn Source, rel: &str) -> Result<()> {
     let m = read_manifest(root).context("сборка ещё не установлена")?;
     let entry = m.files.into_iter().find(|f| f.path == rel).context("этого файла нет в сборке")?;
     let plan = Plan { download: vec![entry], ..Default::default() };
-    sync::apply(root, &plan, src, &mut |_| {}).map(|_| ())
+    sync::apply(root, &plan, src, &mut |_| {})?;
+    crate::content::forget(root, rel)
 }
 
 #[cfg(test)]

@@ -17,17 +17,37 @@ Item {
     readonly property var hits: parseList(Content.results)
     readonly property var steps: parseList(Content.plan)
     readonly property bool planning: steps.length > 0 || Content.resolving
-    readonly property var shown: Ui.hideIncompatible ? hits.filter(function (h) { return h.compatible }) : hits
+    // ----- отбор на боковой панели -----
+    property var picked: []
+    property string sort: ""
+    property bool clientOnly: true
+    property bool compatibleOnly: true
+    readonly property bool wide: card.width >= 620
+    readonly property var categories: {
+        "mod": [["optimization", qsTr("Оптимизация")], ["utility", qsTr("Утилиты")], ["decoration", qsTr("Декор")], ["adventure", qsTr("Приключения")], ["equipment", qsTr("Снаряжение")], ["food", qsTr("Еда")], ["game-mechanics", qsTr("Механики")], ["magic", qsTr("Магия")], ["management", qsTr("Управление")], ["mobs", qsTr("Мобы")], ["social", qsTr("Общение")], ["storage", qsTr("Хранение")], ["technology", qsTr("Техника")], ["transportation", qsTr("Транспорт")], ["worldgen", qsTr("Генерация мира")], ["library", qsTr("Библиотеки")]],
+        "resourcepack": [["16x", "16x"], ["32x", "32x"], ["64x", "64x"], ["128x", "128x"], ["vanilla-like", qsTr("Как ваниль")], ["simplistic", qsTr("Простые")], ["realistic", qsTr("Реализм")], ["themed", qsTr("Тематические")], ["tweaks", qsTr("Мелкие правки")], ["gui", qsTr("Интерфейс")], ["blocks", qsTr("Блоки")], ["items", qsTr("Предметы")], ["entities", qsTr("Существа")], ["environment", qsTr("Окружение")]],
+        "shader": [["vanilla-like", qsTr("Как ваниль")], ["semi-realistic", qsTr("Полуреализм")], ["realistic", qsTr("Реализм")], ["fantasy", qsTr("Фэнтези")], ["cartoon", qsTr("Мультяшные")], ["potato", qsTr("Для слабых ПК")], ["low", qsTr("Лёгкие")], ["medium", qsTr("Средние")], ["high", qsTr("Тяжёлые")]]
+    }
+    function filter() { return JSON.stringify({ categories: picked, sort: sort, compatible: compatibleOnly, clientOnly: clientOnly }) }
+    function pickKind(k) { if (kind !== k) { kind = k; picked = [] } }
+    function toggleCategory(c) {
+        var next = picked.filter(function (p) { return p !== c })
+        if (next.length === picked.length) next.push(c)
+        picked = next
+        doSearch()
+    }
 
     function parseList(s) { try { return s ? JSON.parse(s) : [] } catch (e) { return [] } }
-    function openIt() {
+    function openIt(k) {
+        if (k) pickKind(k)
         opacity = 1
         Content.clearPlan()
-        Content.search(JSON.stringify(build), kind, query.text, 0)
+        doSearch()
     }
     function openPlan() { opacity = 1 }
     function closeIt() { if (!Content.installing) opacity = 0 }
-    function doSearch() { Content.search(JSON.stringify(build), kind, query.text, 0) }
+    function doSearch() { list.positionViewAtBeginning(); Content.search(JSON.stringify(build), kind, query.text, filter(), 0) }
+    function more() { Content.search(JSON.stringify(build), kind, query.text, filter(), hits.length) }
     function sizeText(n) { return n > 1048576 ? (n / 1048576).toFixed(1) + " " + qsTr("МБ") : Math.max(1, Math.round(n / 1024)) + " " + qsTr("КБ") }
 
     Rectangle { anchors.fill: parent; color: "#000000"; opacity: 0.55 * root.opacity }
@@ -36,8 +56,8 @@ Item {
     Rectangle {
         id: card
         anchors.centerIn: parent
-        width: Math.max(480, Math.min(Ui.contentW > 0 ? Ui.contentW : 760, parent.width - 48))
-        height: Math.max(360, Math.min(Ui.contentH > 0 ? Ui.contentH : 560, parent.height - 40))
+        width: Math.min(Math.max(720, Ui.contentW > 0 ? Ui.contentW : 980), parent.width - 48)
+        height: Math.min(Math.max(420, Ui.contentH > 0 ? Ui.contentH : 640), parent.height - 40)
         radius: 14
         color: Ui.panel
         border.color: Ui.line
@@ -86,31 +106,105 @@ Item {
             }
         }
 
+        // ----- боковая панель отбора -----
+        Flickable {
+            id: side
+            visible: searchPane.visible && root.wide
+            x: 22
+            anchors.top: top.bottom
+            anchors.topMargin: 12
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 18
+            width: 190
+            clip: true
+            contentHeight: filters.height
+            boundsBehavior: Flickable.StopAtBounds
+            Column {
+                id: filters
+                width: side.width
+                spacing: 2
+
+                component Heading: Text { color: Ui.muted; font.pixelSize: 11; font.bold: true; topPadding: 10; bottomPadding: 4 }
+                component Choice: Rectangle {
+                    property string label: ""
+                    property bool on: false
+                    signal picked()
+                    width: filters.width - 6
+                    height: 28
+                    radius: 8
+                    color: on ? Ui.sel : (hover.containsMouse ? Ui.panel2 : "transparent")
+                    Behavior on color { ColorAnimation { duration: 120 } }
+                    Text { x: 10; anchors.verticalCenter: parent.verticalCenter; text: parent.label; color: parent.on ? Ui.text : Ui.muted; font.pixelSize: 12 }
+                    MouseArea { id: hover; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: parent.picked() }
+                }
+
+                Heading { text: qsTr("Тип"); topPadding: 0 }
+                Repeater {
+                    model: [{ k: "mod", n: qsTr("Моды") }, { k: "resourcepack", n: qsTr("Ресурспаки") }, { k: "shader", n: qsTr("Шейдеры") }]
+                    delegate: Choice {
+                        required property var modelData
+                        label: modelData.n
+                        on: root.kind === modelData.k
+                        onPicked: { root.pickKind(modelData.k); root.doSearch() }
+                    }
+                }
+                Heading { text: qsTr("Отбор") }
+                Choice {
+                    label: (on ? "✓  " : "") + qsTr("Подходит сборке")
+                    on: root.compatibleOnly
+                    onPicked: { root.compatibleOnly = !root.compatibleOnly; root.doSearch() }
+                }
+                Choice {
+                    visible: root.kind === "mod"
+                    label: (on ? "✓  " : "") + qsTr("Только клиентские")
+                    on: root.clientOnly
+                    onPicked: { root.clientOnly = !root.clientOnly; root.doSearch() }
+                }
+                Heading { text: qsTr("Сортировка") }
+                Repeater {
+                    model: [{ k: "", n: qsTr("По умолчанию") }, { k: "downloads", n: qsTr("По скачиваниям") }, { k: "updated", n: qsTr("Недавно обновлённые") }, { k: "newest", n: qsTr("Новые") }]
+                    delegate: Choice {
+                        required property var modelData
+                        label: modelData.n
+                        on: root.sort === modelData.k
+                        onPicked: { root.sort = modelData.k; root.doSearch() }
+                    }
+                }
+                Heading { text: qsTr("Категории") }
+                Repeater {
+                    model: root.categories[root.kind]
+                    delegate: Choice {
+                        required property var modelData
+                        label: modelData[1]
+                        on: root.picked.indexOf(modelData[0]) >= 0
+                        onPicked: root.toggleCategory(modelData[0])
+                    }
+                }
+            }
+        }
+
         // ----- поиск -----
         Column {
             id: searchPane
             visible: !root.planning && !Content.installing
-            x: 22
+            x: root.wide ? 22 + side.width + 14 : 22
             anchors.top: top.bottom
             anchors.topMargin: 12
-            width: parent.width - 44
+            width: parent.width - x - 22
             spacing: 10
 
+            // в узком окне вместо боковой панели остаётся выбор типа
             Row {
+                visible: !root.wide
                 spacing: 8
                 Repeater {
                     model: [{ k: "mod", n: qsTr("Моды") }, { k: "resourcepack", n: qsTr("Ресурспаки") }, { k: "shader", n: qsTr("Шейдеры") }]
-                    delegate: Rectangle {
+                    delegate: AppButton {
                         required property var modelData
-                        readonly property bool on: root.kind === modelData.k
-                        width: 100
                         height: 30
-                        radius: 15
-                        color: on ? Ui.sel : "transparent"
-                        border.color: on ? Ui.accent : Ui.line
-                        Behavior on color { ColorAnimation { duration: 140 } }
-                        Text { anchors.centerIn: parent; text: modelData.n; color: parent.on ? Ui.text : Ui.muted; font.pixelSize: 13 }
-                        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: { root.kind = modelData.k; root.doSearch() } }
+                        text: modelData.n
+                        primary: root.kind === modelData.k
+                        onClicked: { root.pickKind(modelData.k); root.doSearch() }
                     }
                 }
             }
@@ -135,10 +229,27 @@ Item {
             ListView {
                 id: list
                 width: parent.width
-                height: card.height - 160
+                height: card.height - (root.wide ? 124 : 164)
                 clip: true
                 spacing: 6
-                model: root.shown
+                model: root.hits
+                footer: Item {
+                    width: list.width - 12
+                    height: more.visible ? 44 : 0
+                    AppButton {
+                        id: more
+                        anchors.centerIn: parent
+                        height: 32
+                        visible: root.hits.length > 0 && root.hits.length < Content.total
+                        enabled: !Content.searching
+                        text: qsTr("Показать ещё")
+                        onClicked: root.more()
+                    }
+                }
+                // новая порция дописывается в конец: место в списке сохраняется
+                property real keep: 0
+                onContentYChanged: if (!Content.searching) keep = contentY - originY
+                onCountChanged: if (count > 20) { forceLayout(); contentY = originY + keep }
                 boundsBehavior: Flickable.StopAtBounds
                 ScrollBar.vertical: ScrollBar {
                     policy: list.contentHeight > list.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
@@ -187,7 +298,7 @@ Item {
                         anchors.right: parent.right
                         anchors.rightMargin: 12
                         anchors.verticalCenter: parent.verticalCenter
-                        text: modelData.banned ? qsTr("Запрещено в этой сборке") : (modelData.compatible ? "" : qsTr("Не подходит этой сборке"))
+                        text: modelData.banned ? qsTr("Запрещено в этой сборке") : modelData.installed ? qsTr("Уже есть") : (modelData.compatible ? "" : qsTr("Не подходит этой сборке"))
                         color: modelData.banned ? "#ef5b6b" : Ui.muted
                         font.pixelSize: 11
                     }
@@ -195,14 +306,14 @@ Item {
                         id: area
                         anchors.fill: parent
                         hoverEnabled: true
-                        enabled: modelData.compatible
+                        enabled: modelData.compatible && !modelData.installed
                         cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
                         onClicked: { root.selectedId = modelData.project_id; Content.resolve(JSON.stringify(root.build), root.kind, modelData.project_id) }
                     }
                 }
                 Text {
                     anchors.centerIn: parent
-                    visible: root.shown.length === 0
+                    visible: root.hits.length === 0
                     text: Content.searching ? qsTr("Ищем…") : qsTr("Ничего не найдено")
                     color: Ui.muted
                     font.pixelSize: 13

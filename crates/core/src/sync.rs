@@ -318,7 +318,12 @@ pub fn plan(root: &Path, m: &Manifest, rules: &Rules, progress: &mut dyn FnMut(P
         known.insert(rel.clone());
         progress(Progress::Verifying { done: i, total });
         let full = root.join(safe_rel(&rel)?);
-        if !full.is_file() {
+        // выключенный игроком файл (`.disabled`) не скачивается заново, пока сборка разрешает его менять
+        let off = crate::modrinth::disabled_path(&full);
+        if !full.is_file() && off.is_file() && keeps_edits(rules, &rel) {
+            known.insert(format!("{rel}.disabled"));
+            plan.kept += 1;
+        } else if !full.is_file() {
             plan.download.push(f.clone());
         } else if keeps_edits(rules, &rel) {
             plan.kept += 1;

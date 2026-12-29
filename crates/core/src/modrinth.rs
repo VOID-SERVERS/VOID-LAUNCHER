@@ -84,11 +84,49 @@ pub struct Hit {
     /// Заполняется лаунчером: запрещён правилами сборки.
     #[serde(default)]
     pub banned: bool,
+    /// Заполняется лаунчером: уже есть в сборке или поставлен игроком.
+    #[serde(default)]
+    pub installed: bool,
 }
 
-#[derive(Debug, Deserialize)]
-struct SearchResult {
-    hits: Vec<Hit>,
+#[derive(Debug, Deserialize, Serialize)]
+pub struct SearchResult {
+    pub hits: Vec<Hit>,
+    /// Сколько всего нашлось на Modrinth: для кнопки «Показать ещё».
+    #[serde(default, rename(deserialize = "total_hits"))]
+    pub total: u64,
+}
+
+/// Отбор на боковой панели поиска.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Filter {
+    /// Нужны все отмеченные категории сразу.
+    pub categories: Vec<String>,
+    /// `relevance`, `downloads`, `follows`, `newest`, `updated`; пусто — по смыслу запроса.
+    pub sort: String,
+    /// Только то, что подходит версии и загрузчику сборки.
+    pub compatible: bool,
+    /// Только моды, которые не нужно ставить на сервер.
+    pub client_only: bool,
+}
+
+fn facets(kind: Kind, mc: &str, loader: &str, f: &Filter) -> String {
+    let mut all = vec![vec![format!("project_type:{}", kind.project_type())]];
+    if f.compatible && !mc.is_empty() {
+        all.push(vec![format!("versions:{mc}")]);
+    }
+    if kind == Kind::Mod {
+        // у шейдеров и ресурспаков вместо загрузчика сборки свои (iris, optifine, minecraft)
+        if f.compatible && !loader.is_empty() && loader != "vanilla" {
+            all.push(vec![format!("categories:{loader}")]);
+        }
+        if f.client_only {
+            all.push(vec!["server_side:unsupported".into(), "server_side:optional".into()]);
+        }
+    }
+    all.extend(f.categories.iter().map(|c| vec![format!("categories:{c}")]));
+    serde_json::to_string(&all).unwrap_or_default()
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -196,14 +234,19 @@ impl Modrinth {
     }
 
     /// Ищет проекты. Совместимость определяется по версиям и категориям (загрузчику) самого проекта.
-    pub fn search(&self, kind: Kind, query: &str, mc: &str, loader: &str, banned: &[String], offset: u32) -> Result<Vec<Hit>> {
-        let facets = format!("[[\"project_type:{}\"]]", kind.project_type());
-        let res: SearchResult = self.get(
+    #[allow(clippy::too_many_arguments)]
+    pub fn search(&self, kind: Kind, query: &str, mc: &str, loader: &str, banned: &[String], offset: u32, filter: &Filter) -> Result<SearchResult> {
+        let facets = facets(kind, mc, loader, filter);
+        let sort = match filter.sort.as_str() {
+            s @ ("relevance" | "downloads" | "follows" | "newest" | "updated") => s,
+            _ if query.is_empty() => "downloads",
+            _ => "relevance",
+        };
+        let mut res: SearchResult = self.get(
             "/search",
-            &[("query", query.to_string()), ("facets", facets), ("limit", "20".into()), ("offset", offset.to_string()), ("index", if query.is_empty() { "downloads" } else { "relevance" }.into())],
+            &[("query", query.to_string()), ("facets", facets), ("limit", "20".into()), ("offset", offset.to_string()), ("index", sort.into())],
         )?;
-        let mut hits = res.hits;
-        for h in &mut hits {
+        for h in &mut res.hits {
             let version_ok = h.versions.iter().any(|v| v == mc);
             let loader_ok = kind != Kind::Mod || loader.is_empty() || loader == "vanilla" || h.categories.iter().any(|c| c == loader);
             h.compatible = version_ok && loader_ok;
@@ -212,7 +255,7 @@ impl Modrinth {
                 h.compatible = false;
             }
         }
-        Ok(hits)
+        Ok(res)
     }
 
     /// Скачивает иконки результатов поиска и кладёт в кэш как PNG: Qt без плагина WebP их не показал бы.
@@ -424,6 +467,13 @@ fn safe_file_name(n: &str) -> Result<String> {
     Ok(n.to_string())
 }
 
+/// Проекты Modrinth, уже входящие в сборку: берутся из ссылок манифеста на их файлы.
+pub fn pack_projects(root: &Path) -> HashSet<String> {
+    crate::files::read_manifest(root)
+        .map(|m| m.files.iter().filter_map(|f| f.url.strip_prefix("https://cdn.modrinth.com/data/")?.split('/').next().map(str::to_string)).collect())
+        .unwrap_or_default()
+}
+
 pub fn list_installed(root: &Path) -> Vec<Installed> {
     let mut list: Vec<Installed> = std::fs::read_to_string(root.join(CONTENT_FILE)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     for i in &mut list {
@@ -432,7 +482,7 @@ pub fn list_installed(root: &Path) -> Vec<Installed> {
     list
 }
 
-fn disabled_path(p: &Path) -> std::path::PathBuf {
+pub(crate) fn disabled_path(p: &Path) -> std::path::PathBuf {
     let mut s = p.as_os_str().to_owned();
     s.push(".disabled");
     s.into()
@@ -464,17 +514,32 @@ fn record(root: &Path, item: Installed) -> Result<()> {
     save_list(root, &list)
 }
 
-/// Идентификаторы модов внутри jar (из `META-INF/neoforge.mods.toml`); не jar или без описания — пусто.
+/// Что написано о моде в `META-INF/neoforge.mods.toml`.
+pub struct ModInfo {
+    pub ids: Vec<String>,
+    pub name: Option<String>,
+    pub version: Option<String>,
+}
+
+/// Не jar или без описания — `None`.
+pub fn mod_info(jar: &Path) -> Option<ModInfo> {
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(jar).ok()?).ok()?;
+    let mut text = String::new();
+    std::io::Read::read_to_string(&mut zip.by_name("META-INF/neoforge.mods.toml").ok()?, &mut text).ok()?;
+    let doc: toml_edit::DocumentMut = text.parse().ok()?;
+    let mods = doc.get("mods")?.as_array_of_tables()?;
+    let first = mods.iter().next()?;
+    let field = |key: &str| first.get(key).and_then(|v| v.as_str()).map(str::to_string);
+    Some(ModInfo {
+        ids: mods.iter().filter_map(|t| t.get("modId")?.as_str().map(str::to_string)).collect(),
+        name: field("displayName"),
+        // `${file.jarVersion}` подставляется только игрой
+        version: field("version").filter(|v| !v.contains("${")),
+    })
+}
+
 fn mod_ids(jar: &Path) -> Vec<String> {
-    let read = || -> Option<Vec<String>> {
-        let mut zip = zip::ZipArchive::new(std::fs::File::open(jar).ok()?).ok()?;
-        let mut text = String::new();
-        std::io::Read::read_to_string(&mut zip.by_name("META-INF/neoforge.mods.toml").ok()?, &mut text).ok()?;
-        let doc: toml_edit::DocumentMut = text.parse().ok()?;
-        let mods = doc.get("mods")?.as_array_of_tables()?;
-        Some(mods.iter().filter_map(|t| t.get("modId")?.as_str().map(str::to_string)).collect())
-    };
-    read().unwrap_or_default()
+    mod_info(jar).map(|i| i.ids).unwrap_or_default()
 }
 
 /// Выключает (не удаляет) моды игрока, чей mod id уже есть в модах сборки: с двумя копиями игра не запустится.
@@ -563,6 +628,15 @@ mod tests {
     }
 
     #[test]
+    fn search_filters_follow_the_build() {
+        let on = Filter { compatible: true, client_only: true, categories: vec!["optimization".into()], ..Default::default() };
+        assert_eq!(facets(Kind::Mod, "26.4.1", "neoforge", &on), r#"[["project_type:mod"],["versions:26.4.1"],["categories:neoforge"],["server_side:unsupported","server_side:optional"],["categories:optimization"]]"#);
+        // шейдерам и ресурспакам загрузчик сборки не подходит
+        assert_eq!(facets(Kind::Shader, "26.4.1", "neoforge", &Filter { compatible: true, client_only: true, ..Default::default() }), r#"[["project_type:shader"],["versions:26.4.1"]]"#);
+        assert_eq!(facets(Kind::Mod, "26.4.1", "neoforge", &Filter::default()), r#"[["project_type:mod"]]"#);
+    }
+
+    #[test]
     fn search_marks_compatibility_and_bans() {
         let body = br#"{"hits":[
           {"project_id":"A","slug":"good","title":"Good","versions":["26.4.1","26.3"],"categories":["neoforge","fabric"]},
@@ -571,7 +645,7 @@ mod tests {
           {"project_id":"D","slug":"xray","title":"X","versions":["26.4.1"],"categories":["neoforge"]}]}"#;
         let (url, h) = server(vec![("/search", body.to_vec())], 1);
         let m = Modrinth::with_base(&url).unwrap();
-        let hits = m.search(Kind::Mod, "", "26.4.1", "neoforge", &["xray".to_string()], 0).unwrap();
+        let hits = m.search(Kind::Mod, "", "26.4.1", "neoforge", &["xray".to_string()], 0, &Filter::default()).unwrap().hits;
         let flags: Vec<_> = hits.iter().map(|h| (h.compatible, h.banned)).collect();
         assert_eq!(flags, vec![(true, false), (false, false), (false, false), (false, true)]);
         h.join().unwrap();

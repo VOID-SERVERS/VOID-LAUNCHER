@@ -369,29 +369,6 @@ Flickable {
                         }
                     }
                 }
-
-                Row {
-                    spacing: 12
-                    Rectangle {
-                        id: sw
-                        width: 42
-                        height: 24
-                        radius: 12
-                        color: Ui.hideIncompatible ? Ui.accent : Ui.line
-                        Behavior on color { ColorAnimation { duration: 150 } }
-                        Rectangle {
-                            x: Ui.hideIncompatible ? parent.width - width - 3 : 3
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 18
-                            height: 18
-                            radius: 9
-                            color: "white"
-                            Behavior on x { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
-                        }
-                        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: Ui.applyPrefs(!Ui.hideIncompatible, Ui.afterLaunch, Ui.lang) }
-                    }
-                    Text { text: qsTr("Скрывать в поиске контента то, что не подходит сборке"); color: Ui.text; font.pixelSize: 13; anchors.verticalCenter: parent.verticalCenter }
-                }
             }
         }
         Card {
