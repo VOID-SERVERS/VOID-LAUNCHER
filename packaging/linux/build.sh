@@ -5,7 +5,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-VERSION="${VERSION:-0.1.14}"
+VERSION="${VERSION:-0.1.15}"
 cd "$ROOT"
 
 cargo build --release -p vrpg-ui -p vrpg-cli
