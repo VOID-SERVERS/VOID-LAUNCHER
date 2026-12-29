@@ -6,6 +6,7 @@
 
 use crate::api::Rules;
 use crate::files::read_manifest;
+use crate::ids;
 use crate::modrinth::{disabled_path, list_installed, mod_info};
 use crate::sync::{self, Manifest};
 use anyhow::{Context, Result, bail};
@@ -14,6 +15,8 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 const OFF_FILE: &str = ".vrpg/off.json";
+/// Какая из нескольких версий выбрана (чтобы выключение и включение её не меняли).
+const CHOSEN_FILE: &str = ".vrpg/chosen.json";
 const KINDS: [(&str, &str); 3] = [("mods/", "mod"), ("resourcepacks/", "resourcepack"), ("shaderpacks/", "shader")];
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -29,8 +32,24 @@ pub struct Item {
     /// Сборка не разрешает его менять.
     pub locked: bool,
     pub enabled: bool,
-    /// Для установленного из Modrinth — идентификатор проекта (такое можно удалить).
+    /// Идентификатор проекта на Modrinth, если файл узнан.
     pub project_id: String,
+    /// Поставлен из лаунчера: можно удалить.
+    pub removable: bool,
+    /// Все скачанные версии, новые сверху; пусто, если версия одна.
+    pub versions: Vec<Choice>,
+    #[serde(skip)]
+    date: String,
+    #[serde(skip)]
+    mod_id: String,
+}
+
+#[derive(Debug, Serialize, PartialEq, Clone)]
+pub struct Choice {
+    pub path: String,
+    pub version: String,
+    pub date: String,
+    pub enabled: bool,
 }
 
 /// Выключенный игроком файл сборки: путь и mod id внутри него.
@@ -48,7 +67,7 @@ fn write_off(root: &Path, off: &Off) -> Result<()> {
     Ok(())
 }
 
-fn kind_of(path: &str) -> Option<&'static str> {
+pub(crate) fn kind_of(path: &str) -> Option<&'static str> {
     let (dir, kind) = KINDS.iter().find(|(dir, _)| path.starts_with(dir))?;
     let name = &path[dir.len()..];
     // только сами паки: настройки шейдеров и распакованные каталоги сюда не попадают
@@ -58,9 +77,10 @@ fn kind_of(path: &str) -> Option<&'static str> {
 }
 
 /// Всё содержимое трёх каталогов, по одной строке на файл.
-pub fn list(root: &Path, rules: &Rules) -> Vec<Item> {
+fn files(root: &Path, rules: &Rules) -> Vec<Item> {
     let pack: HashSet<String> = read_manifest(root).map(|m| m.files.into_iter().map(|f| f.path.replace('\\', "/")).collect()).unwrap_or_default();
     let installed = list_installed(root);
+    let known = ids::known(root);
     let mut paths: HashSet<String> = pack.iter().filter(|p| kind_of(p).is_some()).cloned().collect();
     for (dir, _) in KINDS {
         let mut found = Vec::new();
@@ -86,17 +106,26 @@ pub fn list(root: &Path, rules: &Rules) -> Vec<Item> {
             let record = installed.iter().find(|i| i.path == path);
             let file = path.rsplit('/').next().unwrap_or(&path);
             let (mut title, mut version) = (file.trim_start_matches("user_").trim_end_matches(".jar").trim_end_matches(".zip").to_string(), String::new());
+            let info = (kind == "mod").then(|| mod_info(if enabled { &full } else { &off })).flatten();
+            let found = known.get(&path);
+            let mod_id = info.as_ref().and_then(|i| i.ids.first().cloned()).unwrap_or_default();
             if let Some(i) = record {
                 (title, version) = (i.title.clone(), i.version.clone());
-            } else if kind == "mod" {
-                if let Some(info) = mod_info(if enabled { &full } else { &off }) {
-                    (title, version) = (info.name.unwrap_or(title), info.version.unwrap_or_default());
-                }
+            } else if let Some(info) = info {
+                (title, version) = (info.name.unwrap_or(title), info.version.unwrap_or_default());
             }
+            if version.is_empty() {
+                version = found.map(|k| k.version.clone()).unwrap_or_default();
+            }
+            let date = record.map(|i| i.date.clone()).filter(|d| !d.is_empty()).or_else(|| found.map(|k| k.date.clone())).unwrap_or_default();
             Some(Item {
                 locked: from_pack && !sync::keeps_edits(rules, &path),
                 pack: from_pack,
-                project_id: record.map(|i| i.project_id.clone()).unwrap_or_default(),
+                project_id: record.map(|i| i.project_id.clone()).or_else(|| found.map(|k| k.project_id.clone())).unwrap_or_default(),
+                removable: record.is_some() && !from_pack,
+                versions: Vec::new(),
+                date,
+                mod_id,
                 path,
                 title,
                 version,
@@ -109,8 +138,91 @@ pub fn list(root: &Path, rules: &Rules) -> Vec<Item> {
     items
 }
 
-/// Включает или выключает файл. Файл сборки под замком выключить нельзя.
+fn read_chosen(root: &Path) -> HashSet<String> {
+    std::fs::read_to_string(root.join(CHOSEN_FILE)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+/// Что считается одним и тем же: у мода — mod id (игра не загрузит две копии), у паков — проект.
+fn group_of(i: &Item) -> String {
+    let id = if i.mod_id.is_empty() { &i.project_id } else { &i.mod_id };
+    if id.is_empty() { i.path.clone() } else { format!("{}:{id}", i.kind) }
+}
+
+/// Строки вкладки: несколько скачанных версий одного мода — одна строка со списком версий.
+pub fn list(root: &Path, rules: &Rules) -> Vec<Item> {
+    let all = files(root, rules);
+    let locked: HashSet<String> = all.iter().filter(|i| i.locked).map(group_of).collect();
+    let chosen = read_chosen(root);
+    let mut groups: BTreeMap<String, Vec<Item>> = BTreeMap::new();
+    for item in all {
+        let mut key = group_of(&item);
+        // закреплённый сборкой мод не объединяется с копиями игрока; два файла самой сборки — тоже
+        if locked.contains(&key) || (item.pack && groups.get(&key).is_some_and(|g| g.iter().any(|x| x.pack))) {
+            key = item.path.clone();
+        }
+        groups.entry(key).or_default().push(item);
+    }
+    let mut rows: Vec<Item> = groups
+        .into_values()
+        .map(|mut group| {
+            group.sort_by(|a, b| (&b.date, &b.version, &b.path).cmp(&(&a.date, &a.version, &a.path)));
+            let at = group.iter().position(|i| i.enabled).or_else(|| group.iter().position(|i| chosen.contains(&i.path))).unwrap_or(0);
+            let pack = group.iter().any(|i| i.pack);
+            let project_id = group.iter().map(|i| i.project_id.clone()).find(|p| !p.is_empty()).unwrap_or_default();
+            let versions: Vec<Choice> = if group.len() > 1 { group.iter().map(|i| Choice { path: i.path.clone(), version: i.version.clone(), date: i.date.clone(), enabled: i.enabled }).collect() } else { Vec::new() };
+            let mut row = group.swap_remove(at);
+            row.pack = pack;
+            if row.project_id.is_empty() {
+                row.project_id = project_id;
+            }
+            row.versions = versions;
+            row
+        })
+        .collect();
+    rows.sort_by_cached_key(|i| (i.pack, i.locked, i.title.to_lowercase(), i.path.clone()));
+    rows
+}
+
+/// Включает файл (остальные версии того же мода выключаются) или выключает мод целиком.
 pub fn set_enabled(root: &Path, rules: &Rules, path: &str, enabled: bool) -> Result<()> {
+    let rows = list(root, rules);
+    let row = rows.iter().find(|r| r.path == path || r.versions.iter().any(|v| v.path == path));
+    let paths: Vec<String> = match row {
+        Some(r) if !r.versions.is_empty() => r.versions.iter().map(|v| v.path.clone()).collect(),
+        _ => vec![path.to_string()],
+    };
+    // копию мода, который сборка закрепила, включить нельзя: с двумя копиями игра не запустится
+    if let Some(r) = row.filter(|r| enabled && !r.pack && !r.mod_id.is_empty()) {
+        if rows.iter().any(|other| other.locked && other.mod_id == r.mod_id) {
+            bail!("этот мод закреплён сборкой");
+        }
+    }
+    for other in paths.iter().filter(|p| !enabled || *p != path) {
+        rename_one(root, rules, other, false)?;
+    }
+    if enabled {
+        rename_one(root, rules, path, true)?;
+    }
+    if paths.len() > 1 {
+        let mut chosen = read_chosen(root);
+        // при выключении остаётся прежний выбор
+        let pick = if enabled { Some(path.to_string()) } else { row.map(|r| r.path.clone()) };
+        chosen.retain(|p| !paths.contains(p));
+        chosen.extend(pick);
+        let file = root.join(CHOSEN_FILE);
+        std::fs::create_dir_all(file.parent().unwrap())?;
+        std::fs::write(file, serde_json::to_string(&chosen)?)?;
+    }
+    Ok(())
+}
+
+/// Проекты, которые сборка закрепила: докачивать и менять их версии нельзя.
+pub fn locked_projects(root: &Path, rules: &Rules) -> HashSet<String> {
+    list(root, rules).into_iter().filter(|i| i.locked && !i.project_id.is_empty()).map(|i| i.project_id).collect()
+}
+
+/// Переименовывает один файл. Файл сборки под замком выключить нельзя.
+fn rename_one(root: &Path, rules: &Rules, path: &str, enabled: bool) -> Result<()> {
     if kind_of(path).is_none() {
         bail!("этот файл выключить нельзя");
     }
@@ -191,6 +303,7 @@ pub fn forget(root: &Path, path: &str) -> Result<()> {
 mod tests {
     use super::*;
     use crate::game;
+    use crate::ids;
     use crate::sync::{FileEntry, Source};
     use sha2::{Digest, Sha256};
     use std::io::Write;
@@ -264,4 +377,101 @@ mod tests {
         assert!(root.join("mods/fast-1.jar").exists());
         let _ = std::fs::remove_dir_all(root);
     }
+
+    /// Фальшивый Modrinth, который знает только перечисленные файлы.
+    fn hashes_server(known: Vec<(Vec<u8>, &'static str, &'static str, &'static str)>) -> String {
+        let body: serde_json::Map<String, serde_json::Value> = known
+            .into_iter()
+            .map(|(data, project, version, date)| {
+                let hash: String = sha2::Sha512::digest(&data).iter().map(|b| format!("{b:02x}")).collect();
+                (hash, serde_json::json!({ "id": format!("{project}-{version}"), "project_id": project, "version_number": version, "date_published": date, "files": [] }))
+            })
+            .collect();
+        let body = serde_json::to_vec(&body).unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut s in listener.incoming().flatten() {
+                let mut buf = [0u8; 16384];
+                let _ = std::io::Read::read(&mut s, &mut buf);
+                let head = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = s.write_all(head.as_bytes());
+                let _ = s.write_all(&body);
+            }
+        });
+        url
+    }
+
+    fn player_mod(root: &Path, path: &str, data: &[u8], project: &str, version: &str) {
+        std::fs::write(root.join(path), data).unwrap();
+        let mut all = list_installed(root);
+        all.push(crate::modrinth::Installed { project_id: project.into(), slug: project.into(), title: "Fast".into(), version: version.into(), kind: crate::modrinth::Kind::Mod, path: path.into(), date: format!("2026-0{version}-01"), disabled: false });
+        std::fs::write(root.join(".vrpg/content.json"), serde_json::to_string(&all).unwrap()).unwrap();
+    }
+
+    fn state(root: &Path, names: &[&str]) -> Vec<bool> {
+        names.iter().map(|n| root.join("mods").join(n).is_file()).collect()
+    }
+
+    #[test]
+    fn a_pack_file_without_a_link_is_recognised() {
+        let root = tmp("ids");
+        let v1 = Pack(vec![("mods/voice.jar", jar("voicechat", "1")), ("mods/own.jar", jar("own", "1"))]);
+        game::update(&root, &v1, &Rules::default(), &mut |_| {}).unwrap();
+        let url = hashes_server(vec![(jar("voicechat", "1"), "VOICE", "1", "2026-01-01")]);
+        ids::identify(&root, &crate::modrinth::Modrinth::with_base(&url).unwrap()).unwrap();
+        assert_eq!(ids::have_projects(&root), HashSet::from(["VOICE".to_string()]));
+        assert_eq!(locked_projects(&root, &Rules::default()), HashSet::from(["VOICE".to_string()]));
+        // подменённый файл больше не выдаётся за узнанный
+        std::fs::write(root.join("mods/voice.jar"), b"other bytes").unwrap();
+        assert!(ids::have_projects(&root).is_empty());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn several_versions_make_one_row_with_one_enabled() {
+        let root = tmp("versions");
+        let rules = crate::modrinth::with_user_areas(Rules { editable: vec!["mods/fast*".into()], ..Default::default() });
+        let v1 = Pack(vec![("mods/fast-1.jar", jar("fast", "1"))]);
+        game::update(&root, &v1, &rules, &mut |_| {}).unwrap();
+        player_mod(&root, "mods/user_fast-3.jar", &jar("fast", "3"), "FAST", "3");
+        player_mod(&root, "mods/user_fast-2.jar", &jar("fast", "2"), "FAST", "2");
+        let names = ["fast-1.jar", "user_fast-2.jar", "user_fast-3.jar"];
+
+        set_enabled(&root, &rules, "mods/user_fast-2.jar", true).unwrap();
+        assert_eq!(state(&root, &names), [false, true, false]);
+        game::update(&root, &v1, &rules, &mut |_| {}).unwrap();
+        assert_eq!(state(&root, &names), [false, true, false]);
+        let rows = list(&root, &rules);
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].pack && !rows[0].locked && rows[0].enabled);
+        assert_eq!(rows[0].path, "mods/user_fast-2.jar");
+        assert_eq!(rows[0].versions.iter().map(|v| v.version.as_str()).collect::<Vec<_>>(), ["3", "2", "1"]);
+
+        // выключить и включить: выбранная версия та же
+        set_enabled(&root, &rules, "mods/user_fast-2.jar", false).unwrap();
+        assert_eq!(state(&root, &names), [false, false, false]);
+        assert_eq!(list(&root, &rules)[0].path, "mods/user_fast-2.jar");
+
+        // новая версия сборки не отменяет выбор игрока
+        set_enabled(&root, &rules, "mods/user_fast-2.jar", true).unwrap();
+        let v2 = Pack(vec![("mods/fast-4.jar", jar("fast", "4"))]);
+        game::update(&root, &v2, &rules, &mut |_| {}).unwrap();
+        assert!(!root.join("mods/fast-4.jar").exists() && root.join("mods/user_fast-2.jar").is_file());
+
+        // удаление одной версии не трогает другую
+        crate::modrinth::uninstall_file(&root, "mods/user_fast-3.jar").unwrap();
+        assert_eq!(list_installed(&root).len(), 1);
+        assert!(root.join("mods/user_fast-2.jar").is_file());
+
+        // закреплённый сборкой мод: копию игрока включить нельзя
+        let strict = crate::modrinth::with_user_areas(Rules::default());
+        game::update(&root, &v2, &strict, &mut |_| {}).unwrap();
+        assert!(root.join("mods/fast-4.jar").is_file() && !root.join("mods/user_fast-2.jar").exists());
+        assert!(set_enabled(&root, &strict, "mods/user_fast-2.jar", true).is_err());
+        assert!(set_enabled(&root, &strict, "mods/fast-4.jar", false).is_err());
+        assert!(list(&root, &strict).iter().all(|r| r.versions.is_empty()));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
 }

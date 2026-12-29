@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use vrpg_core::api::Build;
 use vrpg_core::config::Config;
 use vrpg_core::content;
+use vrpg_core::ids;
 use vrpg_core::modrinth::{self, Filter, Kind, Modrinth, Planned};
 
 #[cxx_qt::bridge]
@@ -53,7 +54,7 @@ pub mod qobject {
         fn close_project(self: Pin<&mut Content>);
 
         #[qinvokable]
-        fn resolve(self: Pin<&mut Content>, build_json: &QString, kind: &QString, project_id: &QString);
+        fn resolve(self: Pin<&mut Content>, build_json: &QString, kind: &QString, project_id: &QString, version_id: &QString);
 
         #[qinvokable]
         #[cxx_name = "installPlan"]
@@ -77,7 +78,7 @@ pub mod qobject {
         fn check_updates(self: Pin<&mut Content>, build_json: &QString);
 
         #[qinvokable]
-        fn remove(self: Pin<&mut Content>, build_json: &QString, project_id: &QString);
+        fn remove(self: Pin<&mut Content>, build_json: &QString, path: &QString);
     }
 
     impl cxx_qt::Threading for Content {}
@@ -126,6 +127,40 @@ fn rules_of(b: &Build) -> vrpg_core::api::Rules {
     modrinth::with_user_areas(b.rules.clone())
 }
 
+/// Досчитывает, что за файлы лежат в сборке. Без сети остаётся то, что узнано раньше.
+fn identify(root: &std::path::Path, m: &Modrinth) {
+    let _ = ids::identify(root, m);
+}
+
+/// Что уже есть; перед этим узнаются новые файлы.
+fn have_of(b: &Build, m: &Modrinth) -> HashSet<String> {
+    let Some(root) = root_of(b) else { return HashSet::new() };
+    identify(&root, m);
+    ids::have_projects(&root)
+}
+
+/// Отмечает на странице, что закреплено сборкой и какие версии уже скачаны.
+fn describe(page: &mut modrinth::Page, b: &Build, m: &Modrinth) -> anyhow::Result<()> {
+    let Some(root) = root_of(b) else { return Ok(()) };
+    identify(&root, m);
+    let rules = rules_of(b);
+    page.installed = ids::have_projects(&root).contains(&page.id);
+    page.locked = content::locked_projects(&root, &rules).contains(&page.id);
+    let kind = Kind::parse(&page.project_type).unwrap_or(Kind::Mod);
+    let known = ids::known(&root);
+    let rows = content::list(&root, &rules);
+    page.choices = m
+        .versions(kind, &page.id, &b.mc_version, &b.loader)?
+        .into_iter()
+        .map(|v| {
+            let path = known.iter().find(|(_, k)| k.version_id == v.id).map(|(p, _)| p.clone()).unwrap_or_default();
+            let active = rows.iter().any(|r| r.enabled && r.path == path);
+            modrinth::PageVersion { id: v.id, version: v.version_number, channel: v.version_type, date: v.date_published, path, active }
+        })
+        .collect();
+    Ok(())
+}
+
 fn publish_installed(qt: &Qt, b: &Build) {
     let list = root_of(b).map(|r| content::list(&r, &rules_of(b))).unwrap_or_default();
     let json = serde_json::to_string(&list).unwrap_or_else(|_| "[]".into());
@@ -165,12 +200,9 @@ impl qobject::Content {
                 });
             };
             let r = Modrinth::new().and_then(|m| {
-                let mut found = m.search(kind, &query, &b.mc_version, &b.loader, &b.rules.banned_mods, offset, &filter)?;
-                if let Some(root) = root_of(&b) {
-                    let mut have = modrinth::pack_projects(&root);
-                    have.extend(modrinth::list_installed(&root).into_iter().map(|i| i.project_id));
-                    found.hits.iter_mut().for_each(|h| h.installed = have.contains(&h.project_id));
-                }
+                let have = have_of(&b, &m);
+                let mut found = m.search(kind, &query, &b.mc_version, &b.loader, &b.rules.banned_mods, offset, &filter, &have)?;
+                found.hits.iter_mut().for_each(|h| h.installed = have.contains(&h.project_id));
                 // список показывается сразу, значки догружаются следом
                 publish(&found.hits, found.total, false);
                 m.cache_icons(&mut found.hits, &Config::dir()?.join("cache").join("icons"));
@@ -201,9 +233,7 @@ impl qobject::Content {
         std::thread::spawn(move || {
             let r = Modrinth::new().and_then(|m| {
                 let mut page = m.page(&pid, &b.mc_version, &b.loader, &b.rules.banned_mods, &Config::dir()?.join("cache").join("pages"))?;
-                if let Some(root) = root_of(&b) {
-                    page.installed = modrinth::pack_projects(&root).contains(&page.id) || modrinth::list_installed(&root).iter().any(|i| i.project_id == page.id);
-                }
+                describe(&mut page, &b, &m)?;
                 Ok(page)
             });
             let _ = qt.queue(move |mut o| {
@@ -226,23 +256,25 @@ impl qobject::Content {
         self.as_mut().set_error(q(""));
     }
 
-    pub fn resolve(mut self: Pin<&mut Self>, build_json: &QString, kind: &QString, project_id: &QString) {
+    pub fn resolve(mut self: Pin<&mut Self>, build_json: &QString, kind: &QString, project_id: &QString, version_id: &QString) {
         let (Some(b), Some(kind)) = (parse_build(build_json), Kind::parse(&kind.to_string())) else { return };
         let pid = project_id.to_string();
+        let version = version_id.to_string();
         self.as_mut().set_resolving(true);
         self.as_mut().set_error(q(""));
         self.as_mut().set_plan(q(""));
         self.as_mut().set_notice(q(""));
         let qt = self.qt_thread();
         std::thread::spawn(move || {
-            let have: HashSet<String> = root_of(&b)
-                .map(|r| {
-                    let mut have = modrinth::pack_projects(&r);
-                    have.extend(modrinth::list_installed(&r).into_iter().map(|i| i.project_id));
-                    have
-                })
-                .unwrap_or_default();
-            let r = Modrinth::new().and_then(|m| m.resolve(kind, &pid, &b.mc_version, &b.loader, &have, &b.rules.banned_mods));
+            let r = Modrinth::new().and_then(|m| {
+                let mut have = have_of(&b, &m);
+                if root_of(&b).is_some_and(|r| content::locked_projects(&r, &rules_of(&b)).contains(&pid)) {
+                    anyhow::bail!("этот мод закреплён сборкой");
+                }
+                // другую версию уже установленного поставить можно
+                have.remove(&pid);
+                m.resolve_version(kind, &pid, Some(version.as_str()).filter(|v| !v.is_empty()), &b.mc_version, &b.loader, &have, &b.rules.banned_mods)
+            });
             let _ = qt.queue(move |mut o| {
                 o.as_mut().set_resolving(false);
                 match r {
@@ -275,7 +307,13 @@ impl qobject::Content {
                         o.as_mut().set_progress(p);
                         o.as_mut().set_detail(q(&name));
                     });
-                })
+                })?;
+                identify(&root, &m);
+                // выбранная версия включается, прежние остаются выключенными
+                for step in plan.iter().filter(|p| !p.replace) {
+                    content::set_enabled(&root, &rules_of(&b), &step.path, true)?;
+                }
+                Ok(())
             })();
             publish_installed(&qt, &b);
             let _ = qt.queue(move |mut o| {
@@ -297,7 +335,15 @@ impl qobject::Content {
         let Some(b) = parse_build(build_json) else { return };
         let qt = self.qt_thread();
         // чтение описаний из десятков jar не должно держать окно
-        std::thread::spawn(move || publish_installed(&qt, &b));
+        std::thread::spawn(move || {
+            publish_installed(&qt, &b);
+            // потом узнаём новые файлы на Modrinth и показываем их версии
+            if let (Some(root), Ok(m)) = (root_of(&b), Modrinth::new()) {
+                if ids::identify(&root, &m).is_ok() {
+                    publish_installed(&qt, &b);
+                }
+            }
+        });
     }
 
     pub fn set_file_enabled(mut self: Pin<&mut Self>, build_json: &QString, path: &QString, enabled: bool) {
@@ -330,10 +376,12 @@ impl qobject::Content {
         });
     }
 
-    pub fn remove(self: Pin<&mut Self>, build_json: &QString, project_id: &QString) {
+    pub fn remove(mut self: Pin<&mut Self>, build_json: &QString, path: &QString) {
         let Some(b) = parse_build(build_json) else { return };
         if let Some(root) = root_of(&b) {
-            let _ = modrinth::uninstall(&root, &project_id.to_string());
+            if let Err(e) = modrinth::uninstall_file(&root, &path.to_string()) {
+                self.as_mut().set_error(q(&format!("{e:#}")));
+            }
         }
         publish_installed(&self.qt_thread(), &b);
     }

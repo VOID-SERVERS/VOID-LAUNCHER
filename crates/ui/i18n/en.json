@@ -254,5 +254,8 @@
   "Загружаем страницу…": "Loading the page…",
   "Скачиваний: ": "Downloads: ",
   "подписчиков: ": "followers: ",
-  "обновлён ": "updated "
+  "обновлён ": "updated ",
+  "Скрывать установленные": "Hide installed",
+  "Закреплено сборкой": "Locked by the build",
+  "Включить эту версию": "Use this version"
 }

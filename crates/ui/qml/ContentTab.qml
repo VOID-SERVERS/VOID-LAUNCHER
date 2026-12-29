@@ -29,7 +29,10 @@ Item {
 
     function parse(s) { try { return s ? JSON.parse(s) : [] } catch (e) { return [] } }
     readonly property var shown: items.filter(function (i) { return i.kind === root.kind })
-    readonly property bool hasOwn: items.some(function (i) { return !i.pack && i.project_id.length > 0 })
+    readonly property bool hasOwn: items.some(function (i) { return i.removable })
+    function choices(list) {
+        return list.map(function (v) { return { label: v.version + (v.date ? "  ·  " + v.date.slice(0, 10) : ""), path: v.path } })
+    }
     function count(k) { return items.filter(function (i) { return i.kind === k }).length }
 
     Component.onCompleted: { items = parse(Content.items); Content.reload(JSON.stringify(build)) }
@@ -124,7 +127,7 @@ Item {
                 Column {
                     x: 14
                     anchors.verticalCenter: parent.verticalCenter
-                    width: parent.width - 220
+                    width: parent.width - 220 - (picker.visible ? picker.width + 12 : 0)
                     Text { width: parent.width; elide: Text.ElideRight; text: row.modelData.title; textFormat: Text.PlainText; color: row.modelData.enabled ? Ui.text : Ui.muted; font.pixelSize: 14; font.bold: true }
                     Text {
                         width: parent.width
@@ -134,6 +137,18 @@ Item {
                         color: Ui.muted
                         font.pixelSize: 11
                     }
+                }
+                VersionBox {
+                    id: picker
+                    visible: row.modelData.versions.length > 1 && !row.modelData.locked
+                    anchors.right: toggle.left
+                    anchors.rightMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 170
+                    enabled: !root.locked
+                    model: root.choices(row.modelData.versions)
+                    currentIndex: row.modelData.versions.findIndex(function (v) { return v.path === row.modelData.path })
+                    onActivated: function (index) { Content.setFileEnabled(JSON.stringify(root.build), row.modelData.versions[index].path, true) }
                 }
                 Icon {
                     visible: row.modelData.locked
@@ -157,7 +172,7 @@ Item {
                 }
                 AppButton {
                     id: removeBtn
-                    visible: !row.modelData.pack && row.modelData.project_id.length > 0
+                    visible: row.modelData.removable
                     anchors.right: parent.right
                     anchors.rightMargin: 8
                     anchors.verticalCenter: parent.verticalCenter
@@ -165,7 +180,7 @@ Item {
                     danger: true
                     enabled: !root.locked
                     text: qsTr("Удалить")
-                    onClicked: Content.remove(JSON.stringify(root.build), row.modelData.project_id)
+                    onClicked: Content.remove(JSON.stringify(root.build), row.modelData.path)
                 }
             }
         }

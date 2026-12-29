@@ -23,13 +23,14 @@ Item {
     property string sort: ""
     property bool clientOnly: true
     property bool compatibleOnly: true
+    property bool hideInstalled: false
     readonly property bool wide: card.width >= 620
     readonly property var categories: {
         "mod": [["optimization", qsTr("Оптимизация")], ["utility", qsTr("Утилиты")], ["decoration", qsTr("Декор")], ["adventure", qsTr("Приключения")], ["equipment", qsTr("Снаряжение")], ["food", qsTr("Еда")], ["game-mechanics", qsTr("Механики")], ["magic", qsTr("Магия")], ["management", qsTr("Управление")], ["mobs", qsTr("Мобы")], ["social", qsTr("Общение")], ["storage", qsTr("Хранение")], ["technology", qsTr("Техника")], ["transportation", qsTr("Транспорт")], ["worldgen", qsTr("Генерация мира")], ["library", qsTr("Библиотеки")]],
         "resourcepack": [["16x", "16x"], ["32x", "32x"], ["64x", "64x"], ["128x", "128x"], ["vanilla-like", qsTr("Как ваниль")], ["simplistic", qsTr("Простые")], ["realistic", qsTr("Реализм")], ["themed", qsTr("Тематические")], ["tweaks", qsTr("Мелкие правки")], ["gui", qsTr("Интерфейс")], ["blocks", qsTr("Блоки")], ["items", qsTr("Предметы")], ["entities", qsTr("Существа")], ["environment", qsTr("Окружение")]],
         "shader": [["vanilla-like", qsTr("Как ваниль")], ["semi-realistic", qsTr("Полуреализм")], ["realistic", qsTr("Реализм")], ["fantasy", qsTr("Фэнтези")], ["cartoon", qsTr("Мультяшные")], ["potato", qsTr("Для слабых ПК")], ["low", qsTr("Лёгкие")], ["medium", qsTr("Средние")], ["high", qsTr("Тяжёлые")]]
     }
-    function filter() { return JSON.stringify({ categories: picked, sort: sort, compatible: compatibleOnly, clientOnly: clientOnly }) }
+    function filter() { return JSON.stringify({ categories: picked, sort: sort, compatible: compatibleOnly, clientOnly: clientOnly, hideInstalled: hideInstalled }) }
     function pickKind(k) { if (kind !== k) { kind = k; picked = [] } }
     function toggleCategory(c) {
         var next = picked.filter(function (p) { return p !== c })
@@ -43,7 +44,24 @@ Item {
     readonly property bool viewing: page !== null || Content.loadingPage
     function view(id) { pageScroll.contentY = 0; Content.openProject(JSON.stringify(build), id) }
     function openProject(k, id) { if (k) pickKind(k); opacity = 1; Content.clearPlan(); doSearch(); view(id) }
-    function install(k, id) { selectedId = id; Content.resolve(JSON.stringify(build), k, id) }
+    function install(k, id, version) { selectedId = id; Content.resolve(JSON.stringify(build), k, id, version) }
+    property int versionIndex: 0
+    readonly property var choice: page && page.choices && page.choices.length > 0 ? page.choices[Math.min(versionIndex, page.choices.length - 1)] : null
+    onPageChanged: {
+        if (!page) return
+        // открывается на включённой версии, а если мода нет — на той, что поставит кнопка без выбора
+        var at = page.choices.findIndex(function (v) { return v.active })
+        if (at < 0) at = page.choices.findIndex(function (v) { return v.channel === "release" })
+        versionIndex = Math.max(0, at)
+    }
+    function act() {
+        if (choice.path.length > 0) {
+            Content.setFileEnabled(JSON.stringify(build), choice.path, true)
+            Content.openProject(JSON.stringify(build), page.id)
+        } else {
+            install(page.project_type, page.id, choice.id)
+        }
+    }
     function count(n) { return n >= 1000000 ? (n / 1000000).toFixed(1) + " " + qsTr("млн") : n >= 1000 ? Math.round(n / 1000) + " " + qsTr("тыс.") : n }
     function parseList(s) { try { return s ? JSON.parse(s) : [] } catch (e) { return [] } }
     function openIt(k) {
@@ -168,6 +186,11 @@ Item {
                     label: (on ? "✓  " : "") + qsTr("Только клиентские")
                     on: root.clientOnly
                     onPicked: { root.clientOnly = !root.clientOnly; root.doSearch() }
+                }
+                Choice {
+                    label: (on ? "✓  " : "") + qsTr("Скрывать установленные")
+                    on: root.hideInstalled
+                    onPicked: { root.hideInstalled = !root.hideInstalled; root.doSearch() }
                 }
                 Heading { text: qsTr("Сортировка") }
                 Repeater {
@@ -354,9 +377,24 @@ Item {
                 height: 30
                 primary: true
                 visible: root.page !== null
-                enabled: root.page !== null && root.page.compatible && !root.page.installed
-                text: root.page === null ? "" : root.page.banned ? qsTr("Запрещено в этой сборке") : root.page.installed ? qsTr("Уже есть") : root.page.compatible ? qsTr("Установить") : qsTr("Не подходит этой сборке")
-                onClicked: root.install(root.page.project_type, root.page.id)
+                id: actionButton
+                enabled: root.choice !== null && root.page.compatible && !root.page.locked && !root.choice.active
+                text: root.page === null ? "" : root.page.banned ? qsTr("Запрещено в этой сборке") : root.page.locked ? qsTr("Закреплено сборкой")
+                    : !root.page.compatible || root.choice === null ? qsTr("Не подходит этой сборке")
+                    : root.choice.active ? qsTr("Уже есть") : root.choice.path.length > 0 ? qsTr("Включить эту версию") : qsTr("Установить")
+                onClicked: root.act()
+            }
+            VersionBox {
+                visible: root.choice !== null && !root.page.locked && !root.page.banned
+                anchors.right: actionButton.left
+                anchors.rightMargin: 8
+                height: 30
+                width: Math.min(290, parent.width - back.width - site.width - actionButton.width - 40)
+                model: root.page === null ? [] : root.page.choices.map(function (v) {
+                    return { label: v.version + (v.channel === "release" ? "" : " (" + v.channel + ")") + "  ·  " + v.date.slice(0, 10) + (v.path.length > 0 ? "  ✓" : "") }
+                })
+                currentIndex: root.versionIndex
+                onActivated: function (index) { root.versionIndex = index }
             }
             Text {
                 anchors.centerIn: parent

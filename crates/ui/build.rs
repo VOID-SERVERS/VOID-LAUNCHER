@@ -23,6 +23,7 @@ fn main() {
         "qml/Field.qml",
         "qml/ReportDialog.qml",
         "qml/RemoveDialog.qml",
+        "qml/VersionBox.qml",
         "qml/ScrollText.qml",
         "qml/RoundedImage.qml",
     ]))

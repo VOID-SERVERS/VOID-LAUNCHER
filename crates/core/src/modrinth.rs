@@ -141,6 +141,24 @@ pub struct Page {
     pub banned: bool,
     #[serde(default)]
     pub installed: bool,
+    /// Версии, подходящие сборке, новые сверху (заполняет лаунчер; `versions` в ответе Modrinth — это другое).
+    #[serde(default, skip_deserializing)]
+    pub choices: Vec<PageVersion>,
+    /// Сборка закрепила этот мод: ставить и менять версии нельзя.
+    #[serde(default, skip_deserializing)]
+    pub locked: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct PageVersion {
+    pub id: String,
+    pub version: String,
+    pub channel: String,
+    pub date: String,
+    /// Путь уже скачанного файла этой версии или пусто.
+    pub path: String,
+    /// Эта версия сейчас включена.
+    pub active: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -214,9 +232,11 @@ pub struct Filter {
     pub compatible: bool,
     /// Только моды, которые не нужно ставить на сервер.
     pub client_only: bool,
+    /// Не показывать то, что уже есть.
+    pub hide_installed: bool,
 }
 
-fn facets(kind: Kind, mc: &str, loader: &str, f: &Filter) -> String {
+fn facets(kind: Kind, mc: &str, loader: &str, f: &Filter, have: &HashSet<String>) -> String {
     let mut all = vec![vec![format!("project_type:{}", kind.project_type())]];
     if f.compatible && !mc.is_empty() {
         all.push(vec![format!("versions:{mc}")]);
@@ -231,6 +251,12 @@ fn facets(kind: Kind, mc: &str, loader: &str, f: &Filter) -> String {
         }
     }
     all.extend(f.categories.iter().map(|c| vec![format!("categories:{c}")]));
+    // отсеивает сам Modrinth: тогда счёт и «Показать ещё» остаются верными
+    if f.hide_installed {
+        let mut ids: Vec<&String> = have.iter().collect();
+        ids.sort();
+        all.extend(ids.into_iter().map(|id| vec![format!("project_id!={id}")]));
+    }
     serde_json::to_string(&all).unwrap_or_default()
 }
 
@@ -265,6 +291,8 @@ pub struct Version {
     pub version_number: String,
     #[serde(default)]
     pub version_type: String,
+    #[serde(default)]
+    pub date_published: String,
     pub files: Vec<VFile>,
     #[serde(default)]
     pub dependencies: Vec<Dep>,
@@ -292,6 +320,11 @@ pub struct Planned {
     pub sha512: String,
     /// Установка как зависимость другого проекта.
     pub dependency: bool,
+    #[serde(default)]
+    pub date: String,
+    /// Обновление: прежний файл проекта удаляется. Иначе он остаётся выключенным, чтобы можно было вернуться.
+    #[serde(default)]
+    pub replace: bool,
 }
 
 /// Запись об установленном контенте.
@@ -303,6 +336,8 @@ pub struct Installed {
     pub version: String,
     pub kind: Kind,
     pub path: String,
+    #[serde(default)]
+    pub date: String,
     /// Выключен игроком (вычисляется по файлу, не хранится).
     #[serde(default, skip_deserializing)]
     pub disabled: bool,
@@ -340,8 +375,8 @@ impl Modrinth {
 
     /// Ищет проекты. Совместимость определяется по версиям и категориям (загрузчику) самого проекта.
     #[allow(clippy::too_many_arguments)]
-    pub fn search(&self, kind: Kind, query: &str, mc: &str, loader: &str, banned: &[String], offset: u32, filter: &Filter) -> Result<SearchResult> {
-        let facets = facets(kind, mc, loader, filter);
+    pub fn search(&self, kind: Kind, query: &str, mc: &str, loader: &str, banned: &[String], offset: u32, filter: &Filter, have: &HashSet<String>) -> Result<SearchResult> {
+        let facets = facets(kind, mc, loader, filter, have);
         let sort = match filter.sort.as_str() {
             s @ ("relevance" | "downloads" | "follows" | "newest" | "updated") => s,
             _ if query.is_empty() => "downloads",
@@ -428,15 +463,30 @@ impl Modrinth {
         });
     }
 
-    /// Лучшая подходящая версия проекта: релизы предпочтительнее бета-версий.
-    pub fn best_version(&self, kind: Kind, project: &str, mc: &str, loader: &str) -> Result<Option<Version>> {
+    /// Версии проекта, подходящие сборке, новые сверху.
+    pub fn versions(&self, kind: Kind, project: &str, mc: &str, loader: &str) -> Result<Vec<Version>> {
         let mut q = vec![("game_versions", format!("[\"{mc}\"]"))];
         if kind == Kind::Mod && !loader.is_empty() && loader != "vanilla" {
             q.push(("loaders", format!("[\"{loader}\"]")));
         }
-        let versions: Vec<Version> = self.get(&format!("/project/{project}/version"), &q)?;
-        let pick = versions.iter().find(|v| v.version_type == "release").or_else(|| versions.first()).cloned();
-        Ok(pick)
+        let mut versions: Vec<Version> = self.get(&format!("/project/{project}/version"), &q)?;
+        versions.sort_by(|a, b| b.date_published.cmp(&a.date_published));
+        Ok(versions)
+    }
+
+    /// Лучшая подходящая версия проекта: релизы предпочтительнее бета-версий.
+    pub fn best_version(&self, kind: Kind, project: &str, mc: &str, loader: &str) -> Result<Option<Version>> {
+        let versions = self.versions(kind, project, mc, loader)?;
+        Ok(versions.iter().find(|v| v.version_type == "release").or_else(|| versions.first()).cloned())
+    }
+
+    /// Какие версии соответствуют файлам с такими sha512.
+    pub fn version_files(&self, hashes: &[String]) -> Result<std::collections::HashMap<String, Version>> {
+        let r = self.http.post(format!("{}/version_files", self.base)).json(&serde_json::json!({ "hashes": hashes, "algorithm": "sha512" })).send().context("Modrinth недоступен")?;
+        if !r.status().is_success() {
+            bail!("Modrinth вернул ошибку {}", r.status().as_u16());
+        }
+        r.json().context("некорректный ответ Modrinth")
     }
 
     /// Обновления установленного: для каждого проекта с более новой версией — шаг плана установки.
@@ -445,13 +495,14 @@ impl Modrinth {
         let mut out = Vec::new();
         for i in installed.iter().filter(|i| !i.disabled) {
             let Some(v) = self.best_version(i.kind, &i.project_id, mc, loader)? else { continue };
-            if v.version_number == i.version {
+            // новая версия уже скачана (пусть и не выбрана) — это не обновление
+            if installed.iter().any(|x| x.project_id == i.project_id && x.version == v.version_number) {
                 continue;
             }
             let have: HashSet<String> = installed.iter().map(|x| x.project_id.clone()).filter(|id| id != &i.project_id).collect();
             for step in self.resolve(i.kind, &i.project_id, mc, loader, &have, banned)? {
                 if !out.iter().any(|p: &Planned| p.project_id == step.project_id) {
-                    out.push(step);
+                    out.push(Planned { replace: true, ..step });
                 }
             }
         }
@@ -460,14 +511,20 @@ impl Modrinth {
 
     /// Строит план установки: выбранный проект и его обязательные зависимости, которых ещё нет.
     pub fn resolve(&self, kind: Kind, project: &str, mc: &str, loader: &str, installed: &HashSet<String>, banned: &[String]) -> Result<Vec<Planned>> {
+        self.resolve_version(kind, project, None, mc, loader, installed, banned)
+    }
+
+    /// То же, но с выбранной игроком версией самого проекта.
+    #[allow(clippy::too_many_arguments)]
+    pub fn resolve_version(&self, kind: Kind, project: &str, version: Option<&str>, mc: &str, loader: &str, installed: &HashSet<String>, banned: &[String]) -> Result<Vec<Planned>> {
         let mut out = Vec::new();
         let mut seen = installed.clone();
-        self.resolve_into(kind, project, mc, loader, &mut seen, banned, false, 0, &mut out)?;
+        self.resolve_into(kind, project, version, mc, loader, &mut seen, banned, false, 0, &mut out)?;
         Ok(out)
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn resolve_into(&self, kind: Kind, project: &str, mc: &str, loader: &str, seen: &mut HashSet<String>, banned: &[String], dependency: bool, depth: u8, out: &mut Vec<Planned>) -> Result<()> {
+    fn resolve_into(&self, kind: Kind, project: &str, version: Option<&str>, mc: &str, loader: &str, seen: &mut HashSet<String>, banned: &[String], dependency: bool, depth: u8, out: &mut Vec<Planned>) -> Result<()> {
         if depth > 8 {
             bail!("слишком глубокая цепочка зависимостей");
         }
@@ -478,7 +535,11 @@ impl Modrinth {
         if is_banned(banned, project, &info.slug) {
             bail!("«{}» запрещён правилами сборки", info.title);
         }
-        let v = self.best_version(kind, project, mc, loader)?.with_context(|| format!("для «{}» нет версии под Minecraft {mc}", info.title))?;
+        let v = match version {
+            Some(id) => self.versions(kind, project, mc, loader)?.into_iter().find(|v| v.id == id),
+            None => self.best_version(kind, project, mc, loader)?,
+        }
+        .with_context(|| format!("для «{}» нет версии под Minecraft {mc}", info.title))?;
         seen.insert(project.to_string());
         seen.insert(v.project_id.clone());
         let file = v.files.iter().find(|f| f.primary).or_else(|| v.files.first()).context("у версии нет файлов")?;
@@ -490,7 +551,7 @@ impl Modrinth {
         for d in &v.dependencies {
             if d.dependency_type == "required" {
                 if let Some(pid) = &d.project_id {
-                    self.resolve_into(Kind::Mod, pid, mc, loader, seen, banned, true, depth + 1, out)?;
+                    self.resolve_into(Kind::Mod, pid, None, mc, loader, seen, banned, true, depth + 1, out)?;
                 }
             }
         }
@@ -506,6 +567,8 @@ impl Modrinth {
             size: file.size,
             sha512: file.hashes.sha512.to_lowercase(),
             dependency,
+            date: v.date_published.clone(),
+            replace: false,
         });
         Ok(())
     }
@@ -576,13 +639,14 @@ impl Modrinth {
                 std::fs::remove_file(&full)?;
             }
             std::fs::rename(&part, &full)?;
-            // обновление: прежний файл проекта с другим именем убираем
-            if let Some(old) = list_installed(root).into_iter().find(|i| i.project_id == p.project_id && i.path != p.path) {
-                let old = root.join(crate::sync::safe_rel(&old.path)?);
-                let _ = std::fs::remove_file(disabled_path(&old));
-                let _ = std::fs::remove_file(old);
+            let _ = std::fs::remove_file(disabled_path(&full));
+            // обновление: прежние файлы проекта убираем
+            if p.replace {
+                for old in list_installed(root).into_iter().filter(|i| i.project_id == p.project_id && i.path != p.path) {
+                    uninstall_file(root, &old.path)?;
+                }
             }
-            record(root, Installed { project_id: p.project_id.clone(), slug: p.slug.clone(), title: p.title.clone(), version: p.version.clone(), kind: p.kind, path: p.path.clone(), disabled: false })?;
+            record(root, Installed { project_id: p.project_id.clone(), slug: p.slug.clone(), title: p.title.clone(), version: p.version.clone(), kind: p.kind, path: p.path.clone(), date: p.date.clone(), disabled: false })?;
             done += p.size;
         }
         progress(total, total, "");
@@ -652,7 +716,7 @@ fn save_list(root: &Path, list: &[Installed]) -> Result<()> {
 
 fn record(root: &Path, item: Installed) -> Result<()> {
     let mut list = list_installed(root);
-    list.retain(|i| i.project_id != item.project_id);
+    list.retain(|i| i.path != item.path);
     list.push(item);
     save_list(root, &list)
 }
@@ -713,19 +777,29 @@ pub fn disable_duplicates(root: &Path, m: &crate::sync::Manifest) -> Result<Vec<
     Ok(off)
 }
 
-/// Удаляет установленный проект и его файл.
+/// Удаляет все скачанные версии проекта.
 pub fn uninstall(root: &Path, project_id: &str) -> Result<()> {
+    for i in list_installed(root).into_iter().filter(|i| i.project_id == project_id) {
+        uninstall_file(root, &i.path)?;
+    }
+    Ok(())
+}
+
+/// Удаляет один установленный файл и запись о нём.
+pub fn uninstall_file(root: &Path, path: &str) -> Result<()> {
     let mut list = list_installed(root);
-    if let Some(i) = list.iter().find(|i| i.project_id == project_id) {
-        let full = root.join(crate::sync::safe_rel(&i.path)?);
-        let _ = std::fs::remove_file(disabled_path(&full));
-        match std::fs::remove_file(&full) {
+    if !list.iter().any(|i| i.path == path) {
+        return Ok(());
+    }
+    let full = root.join(crate::sync::safe_rel(path)?);
+    for file in [disabled_path(&full), full] {
+        match std::fs::remove_file(&file) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(e).context("не удалось удалить файл"),
         }
     }
-    list.retain(|i| i.project_id != project_id);
+    list.retain(|i| i.path != path);
     save_list(root, &list)
 }
 
@@ -781,10 +855,17 @@ mod tests {
     #[test]
     fn search_filters_follow_the_build() {
         let on = Filter { compatible: true, client_only: true, categories: vec!["optimization".into()], ..Default::default() };
-        assert_eq!(facets(Kind::Mod, "26.4.1", "neoforge", &on), r#"[["project_type:mod"],["versions:26.4.1"],["categories:neoforge"],["server_side:unsupported","server_side:optional"],["categories:optimization"]]"#);
+        assert_eq!(facets(Kind::Mod, "26.4.1", "neoforge", &on, &HashSet::new()), r#"[["project_type:mod"],["versions:26.4.1"],["categories:neoforge"],["server_side:unsupported","server_side:optional"],["categories:optimization"]]"#);
         // шейдерам и ресурспакам загрузчик сборки не подходит
-        assert_eq!(facets(Kind::Shader, "26.4.1", "neoforge", &Filter { compatible: true, client_only: true, ..Default::default() }), r#"[["project_type:shader"],["versions:26.4.1"]]"#);
-        assert_eq!(facets(Kind::Mod, "26.4.1", "neoforge", &Filter::default()), r#"[["project_type:mod"]]"#);
+        assert_eq!(facets(Kind::Shader, "26.4.1", "neoforge", &Filter { compatible: true, client_only: true, ..Default::default() }, &HashSet::new()), r#"[["project_type:shader"],["versions:26.4.1"]]"#);
+        assert_eq!(facets(Kind::Mod, "26.4.1", "neoforge", &Filter::default(), &HashSet::new()), r#"[["project_type:mod"]]"#);
+    }
+
+    #[test]
+    fn installed_projects_are_excluded_by_the_search_itself() {
+        let have: HashSet<String> = ["B".to_string(), "A".to_string()].into();
+        let f = Filter { hide_installed: true, ..Default::default() };
+        assert_eq!(facets(Kind::Mod, "26.4.1", "neoforge", &f, &have), r#"[["project_type:mod"],["project_id!=A"],["project_id!=B"]]"#);
     }
 
     #[test]
@@ -796,7 +877,7 @@ mod tests {
           {"project_id":"D","slug":"xray","title":"X","versions":["26.4.1"],"categories":["neoforge"]}]}"#;
         let (url, h) = server(vec![("/search", body.to_vec())], 1);
         let m = Modrinth::with_base(&url).unwrap();
-        let hits = m.search(Kind::Mod, "", "26.4.1", "neoforge", &["xray".to_string()], 0, &Filter::default()).unwrap().hits;
+        let hits = m.search(Kind::Mod, "", "26.4.1", "neoforge", &["xray".to_string()], 0, &Filter::default(), &HashSet::new()).unwrap().hits;
         let flags: Vec<_> = hits.iter().map(|h| (h.compatible, h.banned)).collect();
         assert_eq!(flags, vec![(true, false), (false, false), (false, false), (false, true)]);
         h.join().unwrap();
@@ -842,7 +923,7 @@ mod tests {
         let m = Modrinth::with_base(&url).unwrap();
         let mk = |file: &str, hash: String| Planned {
             project_id: "P".into(), slug: "p".into(), title: "P".into(), version_id: "v".into(), version: "1".into(),
-            kind: Kind::Mod, path: "mods/user_p.jar".into(), url: format!("{url}/f/{file}"), size: 9, sha512: hash, dependency: false,
+            kind: Kind::Mod, path: "mods/user_p.jar".into(), url: format!("{url}/f/{file}"), size: 9, sha512: hash, dependency: false, date: String::new(), replace: false,
         };
         // неверный хэш: файл не появляется
         assert!(m.install(&root, &[mk("bad.jar", sha(&data))], &mut |_, _, _| {}).is_err());
