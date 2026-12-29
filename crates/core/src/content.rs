@@ -234,6 +234,9 @@ fn rename_one(root: &Path, rules: &Rules, path: &str, enabled: bool) -> Result<(
     if enabled && !from_pack && !kind_of(path).is_some_and(|k| rules.allows_own(k)) {
         bail!("в этой сборке свой контент этого типа запрещён");
     }
+    if enabled && !from_pack && banned_files(root, rules).contains(path) {
+        bail!("этот файл запрещён сборкой");
+    }
     let allowed = if from_pack { sync::keeps_edits(rules, path) } else { sync::is_editable(rules, path) };
     if !allowed {
         bail!("сборка не разрешает менять этот файл");
@@ -292,9 +295,27 @@ pub fn apply_off(root: &Path, m: &Manifest, rules: &Rules) -> Result<()> {
     write_off(root, &off)
 }
 
+/// Пути файлов, чей проект, версия или mod id запрещены сборкой.
+fn banned_files(root: &Path, rules: &Rules) -> HashSet<String> {
+    if rules.banned_mods.is_empty() && rules.banned_versions.is_empty() {
+        return HashSet::new();
+    }
+    let mut out: HashSet<String> = ids::known(root).into_iter().filter(|(_, k)| rules.bans(&k.project_id) || rules.bans_version(&k.version_id)).map(|(p, _)| p).collect();
+    out.extend(list_installed(root).into_iter().filter(|i| rules.bans(&i.project_id) || rules.bans(&i.slug)).map(|i| i.path));
+    let mut mods = Vec::new();
+    sync::walk(&root.join("mods"), root, &mut mods);
+    for p in mods.into_iter().filter(|p| p.ends_with(".jar")) {
+        if sync::safe_rel(&p).ok().and_then(|r| mod_info(&root.join(r))).is_some_and(|i| i.ids.iter().any(|id| rules.bans(id))) {
+            out.insert(p);
+        }
+    }
+    out
+}
+
 /// Выключает (не удаляет) своё там, где сборка это запретила. Паки-папки игра читает под любым именем,
 /// поэтому они переносятся в `.vrpg/parked` и возвращаются, когда запрет снят.
 pub fn disable_forbidden(root: &Path, m: &Manifest, rules: &Rules) -> Result<Vec<String>> {
+    let banned = banned_files(root, rules);
     let pack: HashSet<&str> = m.files.iter().map(|f| f.path.as_str()).collect();
     let pack_folders: HashSet<String> = m.files.iter().filter_map(|f| Some(f.path.splitn(3, '/').collect::<Vec<_>>()).filter(|p| p.len() == 3).map(|p| format!("{}/{}", p[0], p[1]))).collect();
     let mut off = Vec::new();
@@ -302,6 +323,15 @@ pub fn disable_forbidden(root: &Path, m: &Manifest, rules: &Rules) -> Result<Vec
         let dir = dir.trim_end_matches('/');
         let parked = root.join(".vrpg").join("parked").join(dir);
         if rules.allows_own(kind) {
+            for path in banned.iter().filter(|p| kind_of(p) == Some(kind) && !pack.contains(p.as_str())) {
+                let full = root.join(sync::safe_rel(path)?);
+                if full.is_file() {
+                    let to = disabled_path(&full);
+                    let _ = std::fs::remove_file(&to);
+                    std::fs::rename(&full, to).context("не удалось выключить запрещённый файл")?;
+                    off.push(path.rsplit('/').next().unwrap_or(path).to_string());
+                }
+            }
             for e in std::fs::read_dir(&parked).into_iter().flatten().flatten() {
                 let back = root.join(dir).join(e.file_name());
                 if !back.exists() {
@@ -361,7 +391,7 @@ pub fn adopt(root: &Path, m: &Modrinth, rules: &Rules, mc: &str, loader: &str, b
     ours.extend(list_installed(root).into_iter().map(|i| i.path));
     let found: Vec<(String, ids::Known)> = ids::known(root)
         .into_iter()
-        .filter(|(path, _)| !ours.contains(path) && kind_of(path).is_some_and(|k| rules.allows_own(k)))
+        .filter(|(path, _)| !ours.contains(path) && kind_of(path).is_some())
         .collect();
     if found.is_empty() {
         return Ok(Vec::new());
@@ -387,13 +417,11 @@ pub fn adopt(root: &Path, m: &Modrinth, rules: &Rules, mc: &str, loader: &str, b
     for (path, known, enabled, hash) in files {
         let (Some(v), Some(p)) = (versions.get(&hash), projects.iter().find(|p| p.id == known.project_id)) else { continue };
         let Some(kind) = kind_of(&path).and_then(Kind::parse) else { continue };
-        if is_banned(banned, &p.id, &p.slug) {
-            continue;
-        }
         let name = path.rsplit('/').next().unwrap_or_default().to_string();
         let fits = v.game_versions.iter().any(|g| g == mc) && (kind != Kind::Mod || loader.is_empty() || loader == "vanilla" || v.loaders.iter().any(|l| l == loader));
+        let allowed = rules.allows_own(kind.project_type()) && !is_banned(banned, &p.id, &p.slug) && !rules.bans_version(&known.version_id);
         let target = if kind == Kind::Mod && !name.starts_with("user_") { format!("mods/user_{name}") } else { path.clone() };
-        let enabled = enabled && (kind != Kind::Mod || fits);
+        let enabled = enabled && allowed && (kind != Kind::Mod || fits);
         let from = root.join(sync::safe_rel(&path)?);
         let from = if from.is_file() { from } else { disabled_path(&from) };
         let to = root.join(sync::safe_rel(&target)?);
@@ -657,6 +685,27 @@ mod tests {
         assert!(list(&root, &rules).iter().any(|r| r.title == "Title MAP" && r.removable));
         // файл сборки своим не считается, даже когда из неё убран
         assert!(read_history(&root).contains("mods/core.jar"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+
+    #[test]
+    fn a_banned_version_is_switched_off() {
+        let root = tmp("banned");
+        let open = crate::modrinth::with_user_areas(Rules::default());
+        let v1 = Pack(vec![("mods/core.jar", jar("core", "1"))]);
+        game::update(&root, &v1, &open, &mut |_| {}).unwrap();
+        std::fs::write(root.join("mods/user_map.jar"), jar("map", "1")).unwrap();
+        std::fs::write(root.join("mods/user_xray.jar"), jar("xray", "1")).unwrap();
+        let url = hashes_server(vec![(jar("map", "1"), "MAP", "1", "26.4.1")]);
+        ids::identify(&root, &crate::modrinth::Modrinth::with_base(&url).unwrap()).unwrap();
+        let mut rules = open.clone();
+        rules.banned_versions = vec![crate::api::BannedVersion { id: "MAP-1".into(), ..Default::default() }];
+        rules.banned_mods = vec!["xray".into()];
+        game::update(&root, &v1, &rules, &mut |_| {}).unwrap();
+        assert!(root.join("mods/user_map.jar.disabled").is_file() && root.join("mods/user_xray.jar.disabled").is_file());
+        assert!(set_enabled(&root, &rules, "mods/user_map.jar", true).is_err());
+        set_enabled(&root, &open, "mods/user_map.jar", true).unwrap();
         let _ = std::fs::remove_dir_all(root);
     }
 

@@ -35,6 +35,17 @@ pub struct LaunchKey {
     pub expires_in: u64,
 }
 
+#[derive(Debug, Deserialize, Serialize, Default, Clone, PartialEq)]
+pub struct BannedVersion {
+    pub id: String,
+    #[serde(default)]
+    pub project: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub version: String,
+}
+
 /// Права на файлы сборки: что игрок может менять, что защищено, какие моды запрещены.
 #[derive(Debug, Deserialize, Serialize, Default, Clone, PartialEq)]
 pub struct Rules {
@@ -44,6 +55,9 @@ pub struct Rules {
     pub locked: Vec<String>,
     #[serde(default, rename = "bannedMods")]
     pub banned_mods: Vec<String>,
+    /// Отдельные запрещённые версии проектов Modrinth.
+    #[serde(default, rename = "bannedVersions")]
+    pub banned_versions: Vec<BannedVersion>,
     /// Каталоги сверх манифеста, где удаляются лишние файлы (отмечаются в панели).
     #[serde(default)]
     pub managed: Vec<String>,
@@ -57,6 +71,15 @@ pub struct Rules {
 }
 
 impl Rules {
+    /// Запрещён ли проект целиком: сравнивается с идентификатором, коротким именем или mod id.
+    pub fn bans(&self, name: &str) -> bool {
+        !name.is_empty() && self.banned_mods.iter().any(|b| b.eq_ignore_ascii_case(name))
+    }
+
+    pub fn bans_version(&self, id: &str) -> bool {
+        self.banned_versions.iter().any(|v| v.id == id)
+    }
+
     /// Можно ли игроку добавлять своё этого типа (`mod`, `resourcepack`, `shader`).
     pub fn allows_own(&self, kind: &str) -> bool {
         !match kind {

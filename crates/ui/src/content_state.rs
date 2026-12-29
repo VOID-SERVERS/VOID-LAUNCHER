@@ -202,7 +202,7 @@ impl qobject::Content {
                     }
                 });
             };
-            let r = Modrinth::new().and_then(|m| {
+            let r = Modrinth::new().map(|m| m.blocking(&b.rules)).and_then(|m| {
                 let have = have_of(&b, &m);
                 let mut found = m.search(kind, &query, &b.mc_version, &b.loader, &b.rules.banned_mods, offset, &filter, &have)?;
                 found.hits.iter_mut().for_each(|h| h.installed = have.contains(&h.project_id));
@@ -234,7 +234,7 @@ impl qobject::Content {
         self.as_mut().set_loading_page(true);
         let qt = self.qt_thread();
         std::thread::spawn(move || {
-            let r = Modrinth::new().and_then(|m| {
+            let r = Modrinth::new().map(|m| m.blocking(&b.rules)).and_then(|m| {
                 let mut page = m.page(&pid, &b.mc_version, &b.loader, &b.rules.banned_mods, &Config::dir()?.join("cache").join("pages"))?;
                 describe(&mut page, &b, &m)?;
                 Ok(page)
@@ -269,7 +269,7 @@ impl qobject::Content {
         self.as_mut().set_notice(q(""));
         let qt = self.qt_thread();
         std::thread::spawn(move || {
-            let r = Modrinth::new().and_then(|m| {
+            let r = Modrinth::new().map(|m| m.blocking(&b.rules)).and_then(|m| {
                 let mut have = have_of(&b, &m);
                 if root_of(&b).is_some_and(|r| content::locked_projects(&r, &rules_of(&b)).contains(&pid)) {
                     anyhow::bail!("этот мод закреплён сборкой");
@@ -374,7 +374,7 @@ impl qobject::Content {
         std::thread::spawn(move || {
             let mut have = root_of(&b).map(|r| modrinth::list_installed(&r)).unwrap_or_default();
             have.retain(|i| b.rules.allows_own(i.kind.project_type()));
-            let r = Modrinth::new().and_then(|m| m.updates(&have, &b.mc_version, &b.loader, &b.rules.banned_mods));
+            let r = Modrinth::new().map(|m| m.blocking(&b.rules)).and_then(|m| m.updates(&have, &b.mc_version, &b.loader, &b.rules.banned_mods));
             let _ = qt.queue(move |mut o| {
                 o.as_mut().set_resolving(false);
                 match r {

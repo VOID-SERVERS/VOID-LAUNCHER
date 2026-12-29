@@ -356,6 +356,8 @@ pub struct Installed {
 }
 
 pub struct Modrinth {
+    /// Версии, запрещённые сборкой: их нет ни в списках, ни в планах установки.
+    blocked: HashSet<String>,
     base: String,
     http: reqwest::blocking::Client,
 }
@@ -371,7 +373,12 @@ impl Modrinth {
             .user_agent(concat!("VOID-Servers/vrpg-launcher/", env!("CARGO_PKG_VERSION"), " (contact@encdev.uk)"))
             .timeout(Duration::from_secs(30))
             .build()?;
-        Ok(Self { base: base.trim_end_matches('/').to_string(), http })
+        Ok(Self { blocked: HashSet::new(), base: base.trim_end_matches('/').to_string(), http })
+    }
+
+    pub fn blocking(mut self, rules: &Rules) -> Self {
+        self.blocked = rules.banned_versions.iter().map(|v| v.id.clone()).collect();
+        self
     }
 
     fn get<T: serde::de::DeserializeOwned>(&self, path: &str, query: &[(&str, String)]) -> Result<T> {
@@ -482,6 +489,7 @@ impl Modrinth {
             q.push(("loaders", format!("[\"{loader}\"]")));
         }
         let mut versions: Vec<Version> = self.get(&format!("/project/{project}/version"), &q)?;
+        versions.retain(|v| !self.blocked.contains(&v.id));
         versions.sort_by(|a, b| b.date_published.cmp(&a.date_published));
         Ok(versions)
     }
