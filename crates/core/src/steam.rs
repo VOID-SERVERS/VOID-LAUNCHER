@@ -175,40 +175,20 @@ pub fn parse_persona_name(text: &str, steam_id: u64) -> Option<String> {
     None
 }
 
-/// Ник в игре из имени Steam. Minecraft принимает 1–16 латинских букв, цифр и `_`: кириллица
-/// транслитерируется, пробелы и дефисы становятся `_`, остальное отбрасывается.
-pub fn game_nick(persona: Option<&str>, steam_id: u64) -> String {
-    let mut out = String::new();
-    for c in persona.unwrap_or("").chars() {
-        if c.is_ascii_alphanumeric() || c == '_' {
-            out.push(c);
-        } else if c == ' ' || c == '-' || c == '.' {
-            out.push('_');
-        } else if let Some(t) = translit(c) {
-            out.push_str(&t);
-        }
-    }
-    let mut out: String = out.trim_matches('_').chars().take(16).collect();
-    if out.len() < 3 {
-        out = format!("Steam{:06}", steam_id % 1_000_000);
-    }
-    out
+/// Подходит ли ник игре: 3–16 латинских букв, цифр и `_`.
+pub fn valid_nick(s: &str) -> bool {
+    (3..=16).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
-fn translit(c: char) -> Option<String> {
-    let lower = c.to_lowercase().next()?;
-    let s = match lower {
-        'а' => "a", 'б' => "b", 'в' => "v", 'г' => "g", 'ґ' => "g", 'д' => "d", 'е' | 'э' => "e", 'ё' => "yo",
-        'є' => "ye", 'ж' => "zh", 'з' => "z", 'и' | 'і' => "i", 'ї' => "yi", 'й' => "y", 'к' => "k", 'л' => "l",
-        'м' => "m", 'н' => "n", 'о' => "o", 'п' => "p", 'р' => "r", 'с' => "s", 'т' => "t", 'у' | 'ў' => "u",
-        'ф' => "f", 'х' => "kh", 'ц' => "ts", 'ч' => "ch", 'ш' => "sh", 'щ' => "sch", 'ы' => "y", 'ю' => "yu",
-        'я' => "ya", _ => return None,
-    };
-    if c == lower {
-        return Some(s.into());
-    }
-    let mut chars = s.chars();
-    Some(chars.next()?.to_uppercase().chain(chars).collect())
+/// Подходит и по буквам, и по правилам проекта.
+pub fn allowed_nick(s: &str) -> bool {
+    valid_nick(s) && !crate::censor::is_rude(s)
+}
+
+/// Ник в игре: заданный в настройках, иначе имя из Steam, если оно подходит как есть. `None` — спросить игрока:
+/// имя не переделывается.
+pub fn game_nick(custom: &str, persona: Option<&str>) -> Option<String> {
+    [Some(custom), persona].into_iter().flatten().find(|n| allowed_nick(n)).map(str::to_string)
 }
 
 #[cfg(windows)]
@@ -236,12 +216,16 @@ mod tests {
     }
 
     #[test]
-    fn nick_fits_minecraft_rules() {
-        assert_eq!(game_nick(Some("Hellpizza"), 1), "Hellpizza");
-        assert_eq!(game_nick(Some("Павло Мельник"), 1), "Pavlo_Melnik");
-        assert_eq!(game_nick(Some("a very long steam nickname"), 1), "a_very_long_stea");
-        assert_eq!(game_nick(Some("★★"), 76_561_198_855_120_185), "Steam120185");
-        assert_eq!(game_nick(None, 7), "Steam000007");
+    fn nick_is_taken_as_is_or_asked_for() {
+        assert_eq!(game_nick("", Some("Hellpizza")).as_deref(), Some("Hellpizza"));
+        assert_eq!(game_nick("Pizza_42", Some("Hellpizza")).as_deref(), Some("Pizza_42"));
+        for bad in ["Павло", "two words", "José", "ab", "a_very_long_steam_nickname", "★★", "dot.name"] {
+            assert_eq!(game_nick("", Some(bad)), None, "{bad}");
+        }
+        assert_eq!(game_nick("Own_nick", Some("Павло Мельник")).as_deref(), Some("Own_nick"));
+        assert_eq!(game_nick("не тот", None), None);
+        assert_eq!(game_nick("", Some("sin_shluhi")), None);
+        assert_eq!(game_nick("P1dor", Some("Hellpizza")).as_deref(), Some("Hellpizza"));
     }
 
     #[test]

@@ -35,6 +35,9 @@ pub struct UiSettings {
     /// Скрывать в поиске контента то, что не подходит сборке (иначе такое показывается серым).
     #[serde(default)]
     pub hide_incompatible: bool,
+    /// Свой ник в игре; пусто — берётся из Steam, если подходит.
+    #[serde(default)]
+    pub nick: String,
     /// Что делать лаунчеру после запуска игры: `window` (только окно журнала), `stay` или `tray`.
     #[serde(default = "default_after")]
     pub after_launch: String,
@@ -112,7 +115,7 @@ fn default_lang() -> String {
 
 impl Default for UiSettings {
     fn default() -> Self {
-        Self { theme: "dark".into(), accent: "#e6e6e6".into(), window: WindowState::default(), sidebar_collapsed: false, hide_incompatible: false, after_launch: default_after(), lang: default_lang(), privacy_accepted: false, channel: default_channel(), pinned: vec![], hidden: vec![], order: vec![], last_build: String::new(), notifications: true, sounds: true, discord: true, game: GameDefaults::default(), content_w: 0, content_h: 0 }
+        Self { theme: "dark".into(), accent: "#e6e6e6".into(), window: WindowState::default(), sidebar_collapsed: false, hide_incompatible: false, nick: String::new(), after_launch: default_after(), lang: default_lang(), privacy_accepted: false, channel: default_channel(), pinned: vec![], hidden: vec![], order: vec![], last_build: String::new(), notifications: true, sounds: true, discord: true, game: GameDefaults::default(), content_w: 0, content_h: 0 }
     }
 }
 

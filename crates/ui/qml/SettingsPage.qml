@@ -227,7 +227,24 @@ Flickable {
         }
 
         Card {
+            id: account
             title: qsTr("Аккаунт и устройство")
+            readonly property bool steamFits: /^[A-Za-z0-9_]{3,16}$/.test(Ui.steamName) && !Ui.nickRude(Ui.steamName)
+            readonly property bool rude: nickField.text.length > 0 && Ui.nickRude(nickField.text)
+            Text { text: qsTr("Ник в игре"); color: Ui.muted; font.pixelSize: 12 }
+            // Ui.nick читается один раз: запись во время набора стирала бы недописанное
+            Field { id: nickField; width: 220; maximumLength: 16; placeholderText: account.steamFits ? Ui.steamName : "Nickname"; validator: RegularExpressionValidator { regularExpression: /[A-Za-z0-9_]{0,16}/ } onTextEdited: Ui.applyNick(text); Component.onCompleted: text = Ui.nick }
+            Text {
+                width: parent.width
+                wrapMode: Text.WordWrap
+                font.pixelSize: 12
+                color: !account.rude && nickField.text.length >= 3 || (nickField.text.length === 0 && account.steamFits) ? Ui.muted : "#ef5b6b"
+                text: account.rude ? qsTr("Такой ник на проекте запрещён.")
+                    : nickField.text.length >= 3 ? qsTr("В игре будет этот ник.")
+                    : nickField.text.length > 0 ? qsTr("Нужно не меньше 3 символов.")
+                    : account.steamFits ? qsTr("Пусто — берётся ник из Steam.")
+                    : qsTr("Ник из Steam не подходит: укажите свой. 3–16 латинских букв, цифр или «_».")
+            }
             Text { text: qsTr("Устройство: %1").arg(Launcher.deviceName()); color: Ui.text; font.pixelSize: 13 }
             Text { text: Launcher.steamId.length > 0 ? qsTr("Привязано к SteamID %1").arg(Launcher.steamId) : qsTr("проверяем привязку…"); color: Ui.muted; font.pixelSize: 13 }
             AppButton { text: qsTr("Отвязать устройство"); danger: true; enabled: Game.phase === "idle" || Game.phase === "error" || Game.phase === ""; onClicked: Launcher.unlink() }

@@ -40,6 +40,7 @@ pub mod qobject {
         #[qproperty(QString, version)]
         #[qproperty(QString, steam_id, cxx_name = "steamId")]
         #[qproperty(QString, steam_name, cxx_name = "steamName")]
+        #[qproperty(QString, nick)]
         /// Картинка аккаунта Steam (file:///…), пусто — нет.
         #[qproperty(QString, avatar)]
         #[qproperty(QString, order_json, cxx_name = "orderJson")]
@@ -109,6 +110,15 @@ pub mod qobject {
         fn play_sound(self: &Ui, kind: &QString);
 
         #[qinvokable]
+        #[cxx_name = "nickRude"]
+        fn nick_rude(self: &Ui, nick: &QString) -> bool;
+
+        /// Свой ник в игре; сохраняется только подходящий или пустой.
+        #[qinvokable]
+        #[cxx_name = "applyNick"]
+        fn apply_nick(self: Pin<&mut Ui>, nick: &QString);
+
+        #[qinvokable]
         #[cxx_name = "applyChannel"]
         fn apply_channel(self: Pin<&mut Ui>, channel: &QString);
 
@@ -163,6 +173,7 @@ pub struct UiRust {
     version: QString,
     steam_id: QString,
     steam_name: QString,
+    nick: QString,
     avatar: QString,
     order_json: QString,
     last_build: QString,
@@ -205,6 +216,7 @@ impl Default for UiRust {
             version: QString::from(env!("CARGO_PKG_VERSION")),
             steam_id: q(),
             steam_name: q(),
+            nick: q(),
             avatar: q(),
             order_json: QString::from("[]"),
             last_build: q(),
@@ -352,6 +364,17 @@ impl qobject::Ui {
         }
     }
 
+    pub fn nick_rude(&self, nick: &QString) -> bool {
+        vrpg_core::censor::is_rude(&nick.to_string())
+    }
+
+    pub fn apply_nick(mut self: Pin<&mut Self>, nick: &QString) {
+        let n = nick.to_string().trim().to_string();
+        let n = if vrpg_core::steam::allowed_nick(&n) { n } else { String::new() };
+        self.as_mut().set_nick(QString::from(n.as_str()));
+        update_settings(|u| u.nick = n);
+    }
+
     pub fn apply_channel(mut self: Pin<&mut Self>, channel: &QString) {
         let c = if channel.to_string() == "beta" { "beta" } else { "stable" };
         self.as_mut().set_channel(QString::from(c));
@@ -416,6 +439,7 @@ impl Initialize for qobject::Ui {
         self.as_mut().set_avatar(QString::from(avatar.as_str()));
         let name = id.parse().ok().and_then(vrpg_core::steam::persona_name).unwrap_or_default();
         self.as_mut().set_steam_name(QString::from(name.as_str()));
+        self.as_mut().set_nick(QString::from(cfg.ui.nick.as_str()));
         self.as_mut().set_order_json(QString::from(to_json(&cfg.ui.order).as_str()));
         self.as_mut().set_last_build(QString::from(cfg.ui.last_build.as_str()));
         self.as_mut().set_notifications(cfg.ui.notifications);

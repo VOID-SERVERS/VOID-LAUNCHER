@@ -259,5 +259,12 @@
   "Закреплено сборкой": "Locked by the build",
   "Включить эту версию": "Use this version",
   "не с Modrinth": "not from Modrinth",
-  "не с Modrinth, в этой сборке запрещён": "not from Modrinth, not allowed in this build"
+  "не с Modrinth, в этой сборке запрещён": "not from Modrinth, not allowed in this build",
+  "Ник в игре": "In-game name",
+  "В игре будет этот ник.": "This name will be used in game.",
+  "Нужно не меньше 3 символов.": "At least 3 characters are required.",
+  "Пусто — берётся ник из Steam.": "Empty: your Steam name is used.",
+  "Ник из Steam не подходит: укажите свой. 3–16 латинских букв, цифр или «_».": "Your Steam name cannot be used: enter one. 3–16 Latin letters, digits or “_”.",
+  "Ваш ник в Steam не подходит для игры. Укажите свой в настройках лаунчера: 3–16 латинских букв, цифр или «_».": "Your Steam name cannot be used in game. Enter one in the launcher settings: 3–16 Latin letters, digits or “_”.",
+  "Такой ник на проекте запрещён.": "This name is not allowed on the project."
 }

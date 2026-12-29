@@ -213,12 +213,17 @@ pub fn read_profile(root: &Path) -> Result<Profile> {
     serde_json::from_str(&text).context("launch.json повреждён")
 }
 
-fn subst(s: &str, root: &Path, steam_id: u64) -> String {
+pub const NO_NICK: &str = "Ваш ник в Steam не подходит для игры. Укажите свой в настройках лаунчера: 3–16 латинских букв, цифр или «_».";
+
+/// Ник, с которым запустится игра.
+pub fn player_nick(steam_id: u64) -> Result<String> {
+    let custom = crate::config::Config::load()?.ui.nick;
+    crate::steam::game_nick(&custom, crate::steam::persona_name(steam_id).as_deref()).context(NO_NICK)
+}
+
+fn subst(s: &str, root: &Path, steam_id: u64, nick: &str) -> String {
     let s = s.replace("${game_dir}", &root.to_string_lossy()).replace("${steam_id}", &steam_id.to_string());
-    if !s.contains("${player_name}") {
-        return s;
-    }
-    s.replace("${player_name}", &crate::steam::game_nick(crate::steam::persona_name(steam_id).as_deref(), steam_id))
+    s.replace("${player_name}", nick)
 }
 
 /// Java на Windows не открывает внутреннее соединение (`Selector`), если её временная папка лежит по пути
@@ -230,7 +235,7 @@ fn socket_dir(windows: bool, public: Option<PathBuf>) -> Option<PathBuf> {
 }
 
 /// Собирает аргументы Java: память, пользовательские аргументы, профиль, classpath, главный класс, аргументы игры.
-pub fn java_args(root: &Path, p: &Profile, s: &BuildSettings, steam_id: u64) -> Result<Vec<String>> {
+pub fn java_args(root: &Path, p: &Profile, s: &BuildSettings, steam_id: u64, nick: &str) -> Result<Vec<String>> {
     let mut a = Vec::new();
     let mem = if s.memory_mb == 0 { 4096 } else { s.memory_mb.clamp(512, 65536) };
     a.push(format!("-Xmx{mem}M"));
@@ -240,7 +245,7 @@ pub fn java_args(root: &Path, p: &Profile, s: &BuildSettings, steam_id: u64) -> 
         }
     }
     a.extend(s.jvm_args.split_whitespace().map(str::to_string));
-    a.extend(p.jvm_args.iter().map(|x| subst(x, root, steam_id)));
+    a.extend(p.jvm_args.iter().map(|x| subst(x, root, steam_id, nick)));
     let sep = if cfg!(windows) { ";" } else { ":" };
     let mut cp = Vec::new();
     for rel in &p.classpath {
@@ -253,7 +258,7 @@ pub fn java_args(root: &Path, p: &Profile, s: &BuildSettings, steam_id: u64) -> 
     a.push("-cp".into());
     a.push(cp.join(sep));
     a.push(p.main_class.clone());
-    a.extend(p.game_args.iter().map(|x| subst(x, root, steam_id)));
+    a.extend(p.game_args.iter().map(|x| subst(x, root, steam_id, nick)));
     if s.width > 0 && s.height > 0 {
         a.extend(["--width".into(), s.width.to_string(), "--height".into(), s.height.to_string()]);
     }
@@ -306,7 +311,10 @@ pub fn start(root: &Path, java: &Path, s: &BuildSettings, prepared: &Prepared) -
 }
 
 pub fn start_profile(root: &Path, profile: &Profile, java: &Path, s: &BuildSettings, prepared: &Prepared) -> Result<Child> {
-    let args = java_args(root, profile, s, prepared.steam_id)?;
+    // ник нужен только профилю, где он подставляется
+    let needs_nick = profile.jvm_args.iter().chain(&profile.game_args).any(|a| a.contains("${player_name}"));
+    let nick = if needs_nick { player_nick(prepared.steam_id)? } else { String::new() };
+    let args = java_args(root, profile, s, prepared.steam_id, &nick)?;
     crate::command(java)
         .args(args)
         .current_dir(root)
@@ -464,20 +472,20 @@ mod tests {
             main_class: "Main".into(),
             classpath: vec!["libs/a.jar".into(), "libs/b.jar".into()],
             jvm_args: vec!["-Dgame=${game_dir}".into()],
-            game_args: vec!["--steam".into(), "${steam_id}".into()],
+            game_args: vec!["--steam".into(), "${steam_id}".into(), "${player_name}".into()],
             absolute_classpath: false,
         };
         let s = BuildSettings { memory_mb: 6000, jvm_args: "-XX:+UseG1GC -Dx=1".into(), ..Default::default() };
-        let a = java_args(&root, &p, &s, 7).unwrap();
+        let a = java_args(&root, &p, &s, 7, "Nick").unwrap();
         assert_eq!(a[0], "-Xmx6000M");
         let user = a.iter().position(|x| x == "-XX:+UseG1GC").unwrap();
         assert_eq!(a[user + 1], "-Dx=1");
         assert!(a.contains(&"-Dgame=G".to_string()));
         let cp = a.iter().position(|x| x == "-cp").unwrap();
         assert!(a[cp + 1].contains("a.jar") && a[cp + 1].contains("b.jar"));
-        assert_eq!(&a[cp + 2..], ["Main", "--steam", "7"]);
+        assert_eq!(&a[cp + 2..], ["Main", "--steam", "7", "Nick"]);
         let bad = Profile { classpath: vec!["../x.jar".into()], ..p };
-        assert!(java_args(&root, &bad, &s, 7).is_err());
+        assert!(java_args(&root, &bad, &s, 7, "Nick").is_err());
     }
 
     fn sleeper() -> Child {

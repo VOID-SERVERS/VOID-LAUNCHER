@@ -250,6 +250,9 @@ fn prepare_minecraft(qt: &Qt, b: &Build, java: &std::path::Path, panel: &str, st
 /// Полный путь запуска: проверка → удаление лишнего → докачка → запуск → наблюдение за игрой.
 fn run_play(qt: &Qt, b: &Build, stop: &AtomicBool, action: Action) -> anyhow::Result<()> {
     let cfg = Config::load()?;
+    if action == Action::Play {
+        game::player_nick(steam::active_steam_id()?)?;
+    }
     let token = OsTokenStore::new()?.load()?.ok_or_else(|| anyhow::anyhow!("устройство не привязано"))?;
     let client = PanelClient::new(&cfg.panel_url()?)?;
     let root = cfg.build_dir(&b.slug)?;

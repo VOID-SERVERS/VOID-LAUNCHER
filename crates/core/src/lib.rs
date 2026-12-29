@@ -10,6 +10,7 @@ pub fn device_name() -> String {
     if host.is_empty() { "Лаунчер".into() } else { host }
 }
 
+pub mod censor;
 pub mod content;
 pub mod ids;
 pub mod api;
