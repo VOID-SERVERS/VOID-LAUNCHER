@@ -75,6 +75,7 @@ Item {
         AppButton {
             visible: root.anyAllowed
             text: qsTr("Проверить обновления")
+            icon: "refresh"
             enabled: !root.locked && !Content.resolving && root.hasOwn
             onClicked: { root.checking = true; Content.checkUpdates(JSON.stringify(root.build)) }
         }
@@ -188,6 +189,7 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     height: 32
                     danger: true
+                    icon: "trash"
                     enabled: !root.locked
                     text: qsTr("Удалить")
                     onClicked: Content.remove(JSON.stringify(root.build), row.modelData.path)

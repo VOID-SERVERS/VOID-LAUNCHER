@@ -40,7 +40,7 @@ pub struct Item {
     pub enabled: bool,
     /// Идентификатор проекта на Modrinth, если файл узнан.
     pub project_id: String,
-    /// Свой файл, известный лаунчеру: можно удалить.
+    /// Не из сборки: можно удалить.
     pub removable: bool,
     /// Свой мод, которого нет на Modrinth.
     pub unknown: bool,
@@ -131,7 +131,7 @@ fn files(root: &Path, rules: &Rules) -> Vec<Item> {
                 locked: from_pack && !sync::keeps_edits(rules, &path),
                 pack: from_pack,
                 project_id: record.map(|i| i.project_id.clone()).or_else(|| found.map(|k| k.project_id.clone())).unwrap_or_default(),
-                removable: !from_pack && (record.is_some() || unknown.contains(&path)),
+                removable: !from_pack,
                 unknown: !from_pack && unknown.contains(&path),
                 versions: Vec::new(),
                 date,
@@ -312,18 +312,46 @@ fn unknown_mods(root: &Path) -> HashSet<String> {
     foreign(root, &ours).into_iter().filter(|p| p.starts_with("mods/") && !known.contains_key(p)).collect()
 }
 
-/// Удаляет свой файл игрока.
+/// Удаляет свой файл игрока. Файл из сборки так удалить нельзя.
 pub fn remove(root: &Path, path: &str) -> Result<()> {
-    if !unknown_mods(root).contains(path) {
+    if list_installed(root).iter().any(|i| i.path == path) {
         return crate::modrinth::uninstall_file(root, path);
     }
-    let full = root.join(sync::safe_rel(path)?);
-    for file in [disabled_path(&full), full] {
+    if kind_of(path).is_none() || read_manifest(root).is_some_and(|m| m.files.iter().any(|f| f.path == path)) {
+        bail!("этот файл удалить нельзя");
+    }
+    delete_both(&root.join(sync::safe_rel(path)?))
+}
+
+/// Удаляет файл и его выключенную копию.
+fn delete_both(full: &Path) -> Result<()> {
+    for file in [disabled_path(full), full.to_path_buf()] {
         if file.is_file() {
             std::fs::remove_file(file).context("не удалось удалить файл")?;
         }
     }
     Ok(())
+}
+
+/// Удаляет моды, которые сборка убрала. Очистка по правилам этого не делает, когда игроку разрешено менять всю
+/// папку модов, и убранный мод продолжал бы грузиться. Удалённый путь забывается: положенный снова вручную файл
+/// считается уже файлом игрока.
+pub fn drop_removed(root: &Path, m: &Manifest) -> Result<usize> {
+    let mut history = read_history(root);
+    let mut keep: HashSet<String> = m.files.iter().map(|f| f.path.clone()).collect();
+    keep.extend(list_installed(root).into_iter().map(|i| i.path));
+    let gone: Vec<String> = history.iter().filter(|p| p.starts_with("mods/") && !p.starts_with("mods/user_") && !keep.contains(*p)).cloned().collect();
+    let mut removed = 0;
+    for path in &gone {
+        let full = root.join(sync::safe_rel(path)?);
+        removed += usize::from(full.is_file() || disabled_path(&full).is_file());
+        delete_both(&full)?;
+        history.remove(path);
+    }
+    if !gone.is_empty() {
+        std::fs::write(root.join(HISTORY_FILE), serde_json::to_string(&history)?)?;
+    }
+    Ok(removed)
 }
 
 /// Пути файлов, чей проект, версия или mod id запрещены сборкой.
@@ -680,6 +708,31 @@ mod tests {
         // подменённый файл больше не выдаётся за узнанный
         std::fs::write(root.join("mods/voice.jar"), b"other bytes").unwrap();
         assert!(ids::have_projects(&root).is_empty());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_mod_removed_from_the_pack_is_deleted_even_when_mods_are_editable() {
+        let root = tmp("dropped-by-pack");
+        let rules = crate::modrinth::with_user_areas(Rules { editable: vec!["mods/**".into()], allow_unknown_mods: true, ..Default::default() });
+        let v1 = Pack(vec![("mods/core.jar", jar("core", "1")), ("mods/on.jar", jar("on", "1")), ("mods/off.jar", jar("off", "1"))]);
+        game::update(&root, &v1, &rules, &mut |_| {}).unwrap();
+        set_enabled(&root, &rules, "mods/off.jar", false).unwrap();
+        std::fs::write(root.join("mods/user_mine.jar"), jar("mine", "1")).unwrap();
+
+        let v2 = Pack(vec![("mods/core.jar", jar("core", "1"))]);
+        let (_, report) = game::update(&root, &v2, &rules, &mut |_| {}).unwrap();
+        assert_eq!(report.removed, 2);
+        assert_eq!(state(&root, &["core.jar", "on.jar", "off.jar", "user_mine.jar"]), [true, false, false, true]);
+        assert!(!root.join("mods/off.jar.disabled").exists());
+
+        // положенный снова вручную остаётся и удаляется из вкладки
+        std::fs::write(root.join("mods/on.jar"), jar("on", "1")).unwrap();
+        game::update(&root, &v2, &rules, &mut |_| {}).unwrap();
+        assert!(list(&root, &rules).iter().any(|r| r.path == "mods/on.jar" && r.removable));
+        assert!(remove(&root, "mods/core.jar").is_err());
+        remove(&root, "mods/on.jar").unwrap();
+        assert!(!root.join("mods/on.jar").exists());
         let _ = std::fs::remove_dir_all(root);
     }
 

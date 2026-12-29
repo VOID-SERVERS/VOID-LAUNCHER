@@ -606,8 +606,8 @@ Item {
             Row {
                 id: logBar
                 spacing: 10
-                AppButton { text: qsTr("Очистить"); onClicked: Game.clearLog() }
-                AppButton { text: qsTr("Копировать"); onClicked: { logView.selectAll(); logView.copy(); logView.deselect() } }
+                AppButton { text: qsTr("Очистить"); icon: "trash"; onClicked: Game.clearLog() }
+                AppButton { text: qsTr("Копировать"); icon: "copy"; onClicked: { logView.selectAll(); logView.copy(); logView.deselect() } }
             }
             Rectangle {
                 anchors.top: logBar.bottom
